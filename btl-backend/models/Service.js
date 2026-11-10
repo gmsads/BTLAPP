@@ -133,6 +133,10 @@ const serviceSchema = new mongoose.Schema({
       dayNumber: {
         type: Number,
         default: 1
+      },
+      autoNumber: {
+        type: String,
+        default: ''
       }
     }]
   }],
@@ -239,7 +243,11 @@ const serviceSchema = new mongoose.Schema({
     // For tracking service items
     itemId: mongoose.Schema.Types.ObjectId,
     serviceIndex: Number,
-    serviceType: String
+    serviceType: String,
+    autoNumber: {
+      type: String,
+      default: ''
+    }
   }],
   
  // METER READINGS - With start and end images

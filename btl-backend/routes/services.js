@@ -1218,6 +1218,7 @@ router.post('/:id/images', auth, upload.array('images', 10), async (req, res) =>
     let locationAddresses = [];
     let sources = [];
     let captions = [];
+    let autoNumbers = [];
 
     // Handle different form data formats
     if (Array.isArray(req.body.latitude)) {
@@ -1259,6 +1260,15 @@ router.post('/:id/images', auth, upload.array('images', 10), async (req, res) =>
       captions = [req.body.caption];
     } else {
       captions = req.files.map((file, index) => `Image ${service.images.length + index + 1}`);
+    }
+
+    const rawAutoNum = req.body.autoNumber || req.body.autoNumbers;
+    if (Array.isArray(rawAutoNum)) {
+      autoNumbers = rawAutoNum;
+    } else if (rawAutoNum) {
+      autoNumbers = Array(req.files.length).fill(String(rawAutoNum).trim());
+    } else {
+      autoNumbers = Array(req.files.length).fill('');
     }
 
     console.log('Processed GPS data:', {
@@ -1304,6 +1314,13 @@ router.post('/:id/images', auth, upload.array('images', 10), async (req, res) =>
         const latVal = latitudes[i] ? parseFloat(latitudes[i]) : null;
         const lngVal = longitudes[i] ? parseFloat(longitudes[i]) : null;
         let finalAddress = (locationAddresses[i] || '').trim();
+        if (
+          finalAddress === 'Location Captured' ||
+          finalAddress === 'Live GPS Location Enabled' ||
+          finalAddress === 'Location Recorded'
+        ) {
+          finalAddress = '';
+        }
 
         // If address is missing but GPS coordinates exist, reverse-geocode on backend with short timeout
         if (!finalAddress && latVal && lngVal) {
@@ -1312,8 +1329,8 @@ router.post('/:id/images', auth, upload.array('images', 10), async (req, res) =>
             const geoRes = await axios.get(
               `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latVal}&lon=${lngVal}&zoom=18&addressdetails=1`,
               {
-                headers: { 'User-Agent': 'BTL-Marketing-Service-App/1.0' },
-                timeout: 2200,
+                headers: { 'User-Agent': 'BTLManager/1.0' },
+                timeout: 4000,
               }
             );
             if (geoRes.data?.display_name) {
@@ -1339,9 +1356,11 @@ router.post('/:id/images', auth, upload.array('images', 10), async (req, res) =>
         }
         locationAddresses[i] = finalAddress;
 
-        // Resize first (max 1280px) then stamp live GPS Map Camera banner onto the image buffer
+        // Resize first (max 1280px) then stamp live GPS Map Camera banner onto the image buffer (skip if already watermarked on web client)
         let processedBuffer = file.buffer;
         let processedMime = file.mimetype;
+        const isClientWatermarked = req.body.clientWatermarked === 'true';
+        if (!isClientWatermarked) {
         try {
           const resizedBuffer = await sharp(file.buffer)
             .rotate()
@@ -1379,9 +1398,10 @@ router.post('/:id/images', auth, upload.array('images', 10), async (req, res) =>
           const boxW = Math.max(100, imgW - boxX * 2);
           const accentW = Math.max(4, Math.round(6 * scale));
 
+          const autoNumberVal = (autoNumbers[i] || autoNumbers[0] || '').trim();
           const orderLine = `Order: ${service.businessName || 'Service'} | Type: ${
             resolvedServiceType || service.serviceType || 'Campaign'
-          }`;
+          }${autoNumberVal ? ` | Auto No: ${autoNumberVal}` : ''}`;
           const gpsLine =
             latVal && lngVal
               ? `GPS Coordinates: ${latVal.toFixed(6)}, ${lngVal.toFixed(6)} | ${new Date().toLocaleString()}`
@@ -1418,6 +1438,7 @@ router.post('/:id/images', auth, upload.array('images', 10), async (req, res) =>
         } catch (wmErr) {
           console.warn('Watermark note (using original buffer):', wmErr.message);
         }
+        }
 
         // Convert buffer to base64 for Cloudinary
         const b64 = Buffer.from(processedBuffer).toString('base64');
@@ -1432,10 +1453,13 @@ router.post('/:id/images', auth, upload.array('images', 10), async (req, res) =>
         const imageSource = sources[i] || 'gallery';
         const validSource = imageSource === 'camera' ? 'camera' : 'gallery';
 
+        const autoNumberVal = (autoNumbers[i] || autoNumbers[0] || '').trim();
+
         return {
           url: result.secure_url,
           public_id: result.public_id,
           caption: captions[i],
+          autoNumber: autoNumberVal,
           takenAt: new Date(),
           source: validSource,
           latitude: latVal,
@@ -2169,7 +2193,8 @@ router.post('/:id/bulk-images', auth, upload.array('images', 2000), async (req, 
             fingerprint: currentFingerprint,
             itemId: resolvedItemId,
             serviceIndex: targetIdx,
-            serviceType: resolvedServiceType
+            serviceType: resolvedServiceType,
+            autoNumber: (req.body.autoNumber || '').trim()
           };
 
           return { status: 'success', data: imageData };

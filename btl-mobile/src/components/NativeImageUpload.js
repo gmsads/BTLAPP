@@ -13,6 +13,7 @@ import {
   Linking,
   AppState,
   Platform,
+  TextInput,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
@@ -51,6 +52,8 @@ export default function NativeImageUpload({
   const [isLocationOff, setIsLocationOff] = useState(false);
   const [viewerImage, setViewerImage] = useState(null);
   const [deletingAll, setDeletingAll] = useState(false);
+  const [pendingCameraAssets, setPendingCameraAssets] = useState(null);
+  const [autoNumberInput, setAutoNumberInput] = useState('');
   const hasPromptedOffRef = useRef(false);
   const isLocationOffRef = useRef(false);
 
@@ -254,7 +257,7 @@ export default function NativeImageUpload({
           Location.getCurrentPositionAsync({
             accuracy: Location.Accuracy.Balanced,
           }),
-          2500
+          6000
         );
       } catch (balErr) {
         try {
@@ -266,12 +269,20 @@ export default function NativeImageUpload({
 
       if (pos?.coords) {
         setGpsCoords(pos.coords);
-        resolveAddressFromCoords(pos.coords.latitude, pos.coords.longitude)
-          .then((addr) => {
-            if (addr) setGpsAddress(addr);
-          })
-          .catch(() => {});
-        return { coords: pos.coords, address: gpsAddress || '' };
+        let resolvedAddr = gpsAddress || '';
+        try {
+          const addr = await withTimeout(
+            resolveAddressFromCoords(pos.coords.latitude, pos.coords.longitude),
+            4000
+          );
+          if (addr) {
+            resolvedAddr = addr;
+            setGpsAddress(addr);
+          }
+        } catch (e) {
+          // ignore
+        }
+        return { coords: pos.coords, address: resolvedAddr };
       }
 
       // Location permission & GPS service are ON, even if indoor satellite lock timed out
@@ -340,7 +351,7 @@ export default function NativeImageUpload({
       };
     }
 
-    if (gpsCoords) {
+    if (gpsCoords && gpsCoords.latitude && gpsCoords.longitude) {
       return { coords: gpsCoords, address: gpsAddress || '' };
     }
 
@@ -359,7 +370,7 @@ export default function NativeImageUpload({
     };
   };
 
-  const uploadAssetsToBackend = async (assets, sourceType = 'upload') => {
+  const uploadAssetsToBackend = async (assets, sourceType = 'upload', autoNumberVal = '') => {
     if (!assets || assets.length === 0) return;
     if (!effectiveServiceId) {
       Alert.alert('Error', 'Service ID is missing');
@@ -373,6 +384,7 @@ export default function NativeImageUpload({
       return;
     }
 
+    const cleanAutoNo = (autoNumberVal || '').trim();
     setUploading(true);
     setUploadProgress(10);
     setMessage(`Uploading ${assets.length} photo(s) with GPS tag...`);
@@ -380,12 +392,21 @@ export default function NativeImageUpload({
     try {
       let coords = verifiedGps.coords;
       let address = verifiedGps.address || gpsAddress;
-      if (coords && coords.latitude && coords.longitude && !address) {
+      if (
+        coords &&
+        coords.latitude &&
+        coords.longitude &&
+        (!address || address === 'Live GPS Location Enabled' || address === 'Location Captured')
+      ) {
         try {
-          address = await withTimeout(
+          const freshAddr = await withTimeout(
             resolveAddressFromCoords(coords.latitude, coords.longitude),
-            2000
+            5000
           );
+          if (freshAddr) {
+            address = freshAddr;
+            setGpsAddress(freshAddr);
+          }
         } catch (e) {
           // backend will resolve or fallback
         }
@@ -408,6 +429,9 @@ export default function NativeImageUpload({
         formData.append('captions', `Campaign proof (${validSource})`);
         formData.append('caption', `Campaign proof (${validSource})`);
         formData.append('source', validSource);
+        if (cleanAutoNo) {
+          formData.append('autoNumber', cleanAutoNo);
+        }
         if (coords?.latitude !== undefined && coords?.latitude !== null) {
           formData.append('latitude', String(coords.latitude));
         }
@@ -488,11 +512,33 @@ export default function NativeImageUpload({
       });
 
       if (!result.canceled && result.assets?.length > 0) {
-        await uploadAssetsToBackend(result.assets, 'camera');
+        // Refresh live GPS & exact street address immediately upon returning from camera
+        fetchCurrentGps().catch(() => {});
+        setAutoNumberInput('');
+        setPendingCameraAssets(result.assets);
       }
     } catch (err) {
       Alert.alert('Camera Error', err.message);
     }
+  };
+
+  const handleConfirmAutoNumberUpload = async () => {
+    const trimmedAuto = autoNumberInput.trim();
+    if (!trimmedAuto) {
+      Alert.alert('Auto Number Required', 'Please enter the Auto Number before saving.');
+      return;
+    }
+    const assetsToUpload = pendingCameraAssets;
+    setPendingCameraAssets(null);
+    setAutoNumberInput('');
+    if (assetsToUpload && assetsToUpload.length > 0) {
+      await uploadAssetsToBackend(assetsToUpload, 'camera', trimmedAuto);
+    }
+  };
+
+  const handleCancelAutoNumberUpload = () => {
+    setPendingCameraAssets(null);
+    setAutoNumberInput('');
   };
 
   const handlePickGallery = async () => {
@@ -788,6 +834,11 @@ export default function NativeImageUpload({
                   </View>
                 )}
                 <View style={styles.thumbFooter}>
+                  {!!img.autoNumber && (
+                    <Text style={{ fontSize: 11, fontWeight: '700', color: COLORS.primary, marginBottom: 2 }}>
+                      🛺 Auto No: {img.autoNumber}
+                    </Text>
+                  )}
                   <Text style={styles.thumbCaption} numberOfLines={2}>
                     📍 {imgAddr || `Photo #${idx + 1}`}
                   </Text>
@@ -797,6 +848,70 @@ export default function NativeImageUpload({
           })}
         </View>
       )}
+
+      {/* Enter Auto Number Modal (shown after clicking OK on camera photo before uploading) */}
+      <Modal
+        visible={!!pendingCameraAssets}
+        transparent
+        animationType="fade"
+        onRequestClose={handleCancelAutoNumberUpload}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalCard, { padding: 20 }]}>
+            <Text style={{ fontSize: 17, fontWeight: '700', color: COLORS.text, marginBottom: 6 }}>
+              🛺 Enter Auto Number
+            </Text>
+            <Text style={{ fontSize: 13, color: COLORS.textLight, marginBottom: 14 }}>
+              Please enter the Auto / Vehicle Number to save and upload this photo:
+            </Text>
+            <TextInput
+              style={{
+                borderWidth: 1.5,
+                borderColor: COLORS.primary,
+                borderRadius: 10,
+                paddingHorizontal: 14,
+                paddingVertical: 11,
+                fontSize: 15,
+                color: COLORS.text,
+                backgroundColor: '#f8fafc',
+                marginBottom: 16,
+              }}
+              placeholder="e.g. KA 01 AB 1234"
+              placeholderTextColor="#94a3b8"
+              value={autoNumberInput}
+              onChangeText={setAutoNumberInput}
+              autoCapitalize="characters"
+              autoFocus
+            />
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 10 }}>
+              <TouchableOpacity
+                style={{
+                  paddingHorizontal: 16,
+                  paddingVertical: 10,
+                  borderRadius: 8,
+                  backgroundColor: '#f1f5f9',
+                }}
+                onPress={handleCancelAutoNumberUpload}
+              >
+                <Text style={{ color: '#475569', fontWeight: '700', fontSize: 13 }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={{
+                  paddingHorizontal: 20,
+                  paddingVertical: 10,
+                  borderRadius: 8,
+                  backgroundColor: COLORS.primary,
+                }}
+                onPress={handleConfirmAutoNumberUpload}
+              >
+                <Text style={{ color: COLORS.white, fontWeight: '700', fontSize: 13 }}>
+                  Save & Upload
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       {/* Fullscreen Image Viewer Modal */}
       <Modal
@@ -835,6 +950,11 @@ export default function NativeImageUpload({
             )}
 
             <ScrollView style={styles.metaScroll}>
+              {!!viewerImage?.autoNumber && (
+                <Text style={[styles.metaText, { color: COLORS.primary, marginBottom: 4 }]}>
+                  🛺 Auto No: {viewerImage.autoNumber}
+                </Text>
+              )}
               {(viewerImage?.locationAddress || viewerImage?.location?.address) && (
                 <Text style={styles.metaText}>
                   📍 {viewerImage.locationAddress || viewerImage.location?.address}

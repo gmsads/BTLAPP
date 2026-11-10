@@ -150,6 +150,16 @@ app.get('/', (req, res) => {
   res.json({ message: 'MERN Login API is running!' });
 });
 
+// Privacy Policy & Account Deletion route for Google Play Store verification
+app.get(['/privacy-policy', '/api/privacy-policy', '/delete-account'], (req, res) => {
+  const privacyHtmlPath = path.join(__dirname, '../btl-frontend/public/privacy-policy.html');
+  res.sendFile(privacyHtmlPath, (err) => {
+    if (err) {
+      res.status(200).send('<h1>Privacy Policy - BTL Manager by GMS</h1><p>Contact: adinfo.gms@gmail.com</p>');
+    }
+  });
+});
+
 // 404 handler
 app.use('*', (req, res) => {
   res.status(404).json({ 

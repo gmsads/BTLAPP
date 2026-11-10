@@ -27,6 +27,8 @@ const ImageUpload = ({ service: serviceProp, serviceId, onImagesAdded, onImageUp
   const [gpsStatus, setGpsStatus] = useState('checking'); // 'checking', 'active', 'error'
   const [gpsCoords, setGpsCoords] = useState(null);
   const [gpsError, setGpsError] = useState('');
+  const [pendingCameraFile, setPendingCameraFile] = useState(null);
+  const [autoNumberInput, setAutoNumberInput] = useState('');
   const gpsWatchIdRef = useRef(null);
   
   // Campaign duration helper methods
@@ -134,12 +136,24 @@ const ImageUpload = ({ service: serviceProp, serviceId, onImagesAdded, onImageUp
         fontSize: '11px',
         wordBreak: 'break-word'
       }}>
+        {image.autoNumber ? (
+          <div style={{
+            fontWeight: 'bold',
+            color: '#0151ba',
+            marginBottom: '4px',
+            fontSize: '12px'
+          }}>
+            🛺 Auto No: {image.autoNumber}
+          </div>
+        ) : null}
         <div style={{ 
           fontWeight: 'bold', 
           marginBottom: '4px',
           fontSize: '12px'
         }}>
-          {image.caption}
+          {image.autoNumber && image.caption
+            ? image.caption.replace(/^Auto No:\s*[^•(]+[•\s]*/i, '').trim() || image.caption
+            : image.caption}
         </div>
         {getDisplayAddress(image) ? (
           <div style={{ 
@@ -282,7 +296,7 @@ const ImageUpload = ({ service: serviceProp, serviceId, onImagesAdded, onImageUp
   };
 
   // Watermark/Overlay exact GPS coordinates, exact address, timestamp, and service info onto canvas
-  const watermarkImage = async (file, lat, lng) => {
+  const watermarkImage = async (file, lat, lng, autoNumberVal = '') => {
     setUploading(true);
     setMessage('📍 Retrieving exact street address...');
     let exactAddress = `Lat: ${Number(lat).toFixed(6)}, Lng: ${Number(lng).toFixed(6)}`;
@@ -332,7 +346,8 @@ const ImageUpload = ({ service: serviceProp, serviceId, onImagesAdded, onImageUp
           
           // Title/Service Line
           ctx.font = `bold ${fontSizeTitle}px Arial, Helvetica, sans-serif`;
-          const serviceLabel = `Order: ${service.businessName || 'BTL'} | Type: ${service.serviceType === 'other' ? service.customServiceType : (service.serviceType || 'Standard')}`;
+          const cleanAutoNo = (autoNumberVal || '').trim();
+          const serviceLabel = `Order: ${service.businessName || 'BTL'} | Type: ${service.serviceType === 'other' ? service.customServiceType : (service.serviceType || 'Standard')}${cleanAutoNo ? ` | Auto No: ${cleanAutoNo}` : ''}`;
           ctx.fillText(serviceLabel, padding + 15, height - bannerHeight + padding);
           
           // Metadata lines configuration
@@ -378,6 +393,7 @@ const ImageUpload = ({ service: serviceProp, serviceId, onImagesAdded, onImageUp
             if (blob) {
               const watermarkedFile = new File([blob], file.name, { type: 'image/jpeg' });
               watermarkedFile.exactLocationAddress = exactAddress;
+              watermarkedFile.clientWatermarked = true;
               resolve({ file: watermarkedFile, exactAddress });
             } else {
               file.exactLocationAddress = exactAddress;
@@ -823,18 +839,8 @@ const ImageUpload = ({ service: serviceProp, serviceId, onImagesAdded, onImageUp
       size: file.size
     });
 
-    const activeCoords = await getFreshLocation();
-    if (activeCoords && activeCoords.latitude && activeCoords.longitude) {
-      try {
-        const { file: stampedFile, exactAddress } = await watermarkImage(file, activeCoords.latitude, activeCoords.longitude);
-        await uploadCameraImage(stampedFile, activeCoords, exactAddress);
-      } catch (err) {
-        console.error('Watermark execution failed:', err);
-        await uploadCameraImage(file, activeCoords);
-      }
-    } else {
-      await uploadCameraImage(file, null);
-    }
+    setAutoNumberInput('');
+    setPendingCameraFile(file);
     
     // Reset input
     if (cameraInputRef.current) {
@@ -882,19 +888,9 @@ const ImageUpload = ({ service: serviceProp, serviceId, onImagesAdded, onImageUp
         // Stop camera
         stopCamera();
         
-        // Watermark photo and upload with exact location
-        const activeCoords = await getFreshLocation();
-        if (activeCoords && activeCoords.latitude && activeCoords.longitude) {
-          try {
-            const { file: stampedFile, exactAddress } = await watermarkImage(file, activeCoords.latitude, activeCoords.longitude);
-            await uploadCameraImage(stampedFile, activeCoords, exactAddress);
-          } catch (err) {
-            console.error('Watermark execution failed:', err);
-            await uploadCameraImage(file, activeCoords);
-          }
-        } else {
-          await uploadCameraImage(file, null);
-        }
+        // Prompt for Auto Number before watermarking & uploading
+        setAutoNumberInput('');
+        setPendingCameraFile(file);
         
       }, 'image/jpeg', 0.85);
 
@@ -905,12 +901,43 @@ const ImageUpload = ({ service: serviceProp, serviceId, onImagesAdded, onImageUp
     }
   };
 
+  const handleConfirmAutoNumberUpload = async () => {
+    const trimmedAuto = autoNumberInput.trim();
+    if (!trimmedAuto) {
+      alert('Please enter the Auto Number before saving.');
+      return;
+    }
+    const file = pendingCameraFile;
+    setPendingCameraFile(null);
+    setAutoNumberInput('');
+    if (!file) return;
+
+    const activeCoords = await getFreshLocation();
+    if (activeCoords && activeCoords.latitude && activeCoords.longitude) {
+      try {
+        const { file: stampedFile, exactAddress } = await watermarkImage(file, activeCoords.latitude, activeCoords.longitude, trimmedAuto);
+        await uploadCameraImage(stampedFile, activeCoords, exactAddress, trimmedAuto);
+      } catch (err) {
+        console.error('Watermark execution failed:', err);
+        await uploadCameraImage(file, activeCoords, '', trimmedAuto);
+      }
+    } else {
+      await uploadCameraImage(file, null, '', trimmedAuto);
+    }
+  };
+
+  const handleCancelAutoNumberUpload = () => {
+    setPendingCameraFile(null);
+    setAutoNumberInput('');
+  };
+
   // Common upload function for BOTH camera types
-  const uploadCameraImage = async (file, passedCoords, exactAddress = '') => {
+  const uploadCameraImage = async (file, passedCoords, exactAddress = '', autoNumberVal = '') => {
     setUploading(true);
     setMessage('📤 Uploading camera image...');
 
     try {
+      const cleanAutoNo = (autoNumberVal || '').trim();
       const activeCoords = passedCoords || gpsCoords;
       let addressStr = exactAddress || file?.exactLocationAddress || '';
       if (!addressStr && activeCoords) {
@@ -922,6 +949,12 @@ const ImageUpload = ({ service: serviceProp, serviceId, onImagesAdded, onImageUp
       formData.append('images', file);
       formData.append('source', 'camera');
       formData.append('caption', `Camera Image ${serviceImages.length + 1}`);
+      if (cleanAutoNo) {
+        formData.append('autoNumber', cleanAutoNo);
+      }
+      if (file?.clientWatermarked) {
+        formData.append('clientWatermarked', 'true');
+      }
       formData.append('serviceId', service._originalId || service._id);
       formData.append('itemId', service._id || '');
       if (service.serviceIndex !== undefined) {
@@ -1333,6 +1366,85 @@ const ImageUpload = ({ service: serviceProp, serviceId, onImagesAdded, onImageUp
 
   return (
     <div style={containerStyle}>
+      {/* Enter Auto Number Modal (shown after taking photo before uploading) */}
+      {pendingCameraFile && (
+        <div style={{
+          position: 'fixed', top: 0, left: 0, width: '100%', height: '100%',
+          backgroundColor: 'rgba(0,0,0,0.75)', display: 'flex',
+          justifyContent: 'center', alignItems: 'center',
+          zIndex: 1100, padding: '16px', boxSizing: 'border-box'
+        }}>
+          <div style={{
+            background: '#ffffff',
+            borderRadius: '14px',
+            padding: '24px',
+            width: '100%',
+            maxWidth: '400px',
+            boxShadow: '0 10px 30px rgba(0,0,0,0.25)',
+            boxSizing: 'border-box'
+          }}>
+            <h3 style={{ margin: '0 0 8px 0', color: '#0f172a', fontSize: '18px' }}>
+              🛺 Enter Auto Number
+            </h3>
+            <p style={{ margin: '0 0 14px 0', color: '#475569', fontSize: '13px' }}>
+              Please enter the Auto / Vehicle Number to save and upload this photo:
+            </p>
+            <input
+              type="text"
+              placeholder="e.g. KA 01 AB 1234"
+              value={autoNumberInput}
+              onChange={(e) => setAutoNumberInput(e.target.value.toUpperCase())}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleConfirmAutoNumberUpload();
+              }}
+              autoFocus
+              style={{
+                width: '100%',
+                padding: '11px 14px',
+                fontSize: '15px',
+                borderRadius: '8px',
+                border: '1.5px solid #0151ba',
+                marginBottom: '16px',
+                boxSizing: 'border-box',
+                outline: 'none'
+              }}
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+              <button
+                type="button"
+                onClick={handleCancelAutoNumberUpload}
+                style={{
+                  padding: '10px 16px',
+                  borderRadius: '8px',
+                  border: 'none',
+                  background: '#f1f5f9',
+                  color: '#475569',
+                  fontWeight: '600',
+                  cursor: 'pointer'
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmAutoNumberUpload}
+                style={{
+                  padding: '10px 20px',
+                  borderRadius: '8px',
+                  border: 'none',
+                  background: '#0151ba',
+                  color: '#ffffff',
+                  fontWeight: '600',
+                  cursor: 'pointer'
+                }}
+              >
+                Save & Upload
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Web Camera Modal */}
       {showCameraModal && (
         <div style={{

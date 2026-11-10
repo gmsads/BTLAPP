@@ -6,6 +6,7 @@ import CustomerDashboard from './components/ClientDashboard';
 import OwnerDashboard from './components/OwnerDashboard';
 import axios from './utils/api';
 import PWAInstallPrompt from './components/PWAInstallPrompt';
+import PrivacyPolicy from './components/PrivacyPolicy';
 
 function App() {
   const [user, setUser] = useState(null);
@@ -37,6 +38,9 @@ function App() {
     if (loading) return;
 
     const path = window.location.pathname;
+    if (path === '/privacy-policy' || path === '/privacy' || path === '/delete-account') {
+      return;
+    }
 
     if (!user) {
       // Force non-logged-in users to /login
@@ -85,6 +89,11 @@ function App() {
     setUser(null);
     window.history.pushState(null, '', '/login');
   };
+
+  const currentPath = window.location.pathname;
+  if (currentPath === '/privacy-policy' || currentPath === '/privacy' || currentPath === '/delete-account') {
+    return <PrivacyPolicy />;
+  }
 
   if (loading) {
     return (
