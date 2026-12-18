@@ -43,6 +43,18 @@ export default function NativeImageUpload({
   const effectiveServiceId = rawServiceId
     ? String(rawServiceId).replace(/[_-]\d+$/, '')
     : null;
+  const resolvedServiceType = String(
+    serviceProp?.serviceType ||
+    serviceType ||
+    serviceProp?.services?.[serviceProp?.serviceIndex ?? serviceIndex ?? 0]?.serviceType ||
+    ''
+  ).toLowerCase();
+  const requiresVehicleNumber = [
+    'mobile-vans',
+    'auto-booming',
+    'auto-stickers',
+    'auto-tops',
+  ].includes(resolvedServiceType);
   const [serviceImages, setServiceImages] = useState(serviceProp?.images || []);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
@@ -514,8 +526,12 @@ export default function NativeImageUpload({
       if (!result.canceled && result.assets?.length > 0) {
         // Refresh live GPS & exact street address immediately upon returning from camera
         fetchCurrentGps().catch(() => {});
-        setAutoNumberInput('');
-        setPendingCameraAssets(result.assets);
+        if (requiresVehicleNumber) {
+          setAutoNumberInput('');
+          setPendingCameraAssets(result.assets);
+        } else {
+          await uploadAssetsToBackend(result.assets, 'camera', '');
+        }
       }
     } catch (err) {
       Alert.alert('Camera Error', err.message);

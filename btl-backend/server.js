@@ -31,6 +31,24 @@ mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/mern-logi
         await usersCol.createIndex({ email: 1 }, { unique: true, sparse: true });
         console.log('email_1 index successfully migrated to sparse: true');
       }
+      // Sync any existing services where sub-service assignedTo was set but parent assignedTo was null
+      const ServiceModel = require('./models/Service');
+      const docs = await ServiceModel.find({ 'services.0': { $exists: true } });
+      for (const doc of docs) {
+        let changed = false;
+        const firstAssignedSub = (doc.services || []).find(s => s.assignedTo)?.assignedTo || null;
+        if (!doc.assignedTo && firstAssignedSub) {
+          doc.assignedTo = firstAssignedSub;
+          changed = true;
+        } else if (doc.assignedTo && doc.services.length === 1 && !doc.services[0].assignedTo) {
+          doc.services[0].assignedTo = doc.assignedTo;
+          changed = true;
+        }
+        if (changed) {
+          doc.markModified('services');
+          await doc.save({ validateBeforeSave: false });
+        }
+      }
     } catch (idxErr) {
       console.warn('Email index check note:', idxErr.message);
     }

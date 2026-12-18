@@ -585,8 +585,12 @@ router.get('/proxy-image', async (req, res) => {
 // Get single service
 router.get('/:id', auth, async (req, res) => {
   try {
-    const service = await Service.findById(req.params.id)
+    let service = await Service.findById(req.params.id)
       .populate('createdBy', 'username email');
+    if (!service && mongoose.Types.ObjectId.isValid(req.params.id)) {
+      service = await Service.findOne({ 'services._id': req.params.id })
+        .populate('createdBy', 'username email');
+    }
 
     if (!service) {
       return res.status(404).json({
@@ -643,7 +647,10 @@ router.patch('/:id/status', auth, async (req, res) => {
       });
     }
 
-    const service = await Service.findById(req.params.id);
+    let service = await Service.findById(req.params.id);
+    if (!service && mongoose.Types.ObjectId.isValid(req.params.id)) {
+      service = await Service.findOne({ 'services._id': req.params.id });
+    }
     
     if (!service) {
       console.log('❌ Service not found');
@@ -749,7 +756,10 @@ router.patch('/:id/assign', auth, async (req, res) => {
     console.log('User:', req.user.username, 'Role:', req.user.role);
     console.log('Assignment data:', { assignedTo, assignAll, serviceIndex });
 
-    const service = await Service.findById(req.params.id);
+    let service = await Service.findById(req.params.id);
+    if (!service && mongoose.Types.ObjectId.isValid(req.params.id)) {
+      service = await Service.findOne({ 'services._id': req.params.id });
+    }
     
     if (!service) {
       console.log('❌ Service not found');
@@ -834,7 +844,7 @@ router.patch('/:id/assign', auth, async (req, res) => {
       } else if (allUnassigned) {
         service.assignedTo = null;
       } else {
-        service.assignedTo = firstNonNullWorker;
+        service.assignedTo = assignedTo || firstNonNullWorker;
       }
       
     } else {
@@ -1172,8 +1182,11 @@ router.post('/:id/images', auth, upload.array('images', 10), async (req, res) =>
     });
     console.log('Files received:', req.files ? req.files.length : 0);
     
-    // 1. Find the service
-    const service = await Service.findById(req.params.id);
+    // 1. Find the service (support both parent _id and sub-service item _id)
+    let service = await Service.findById(req.params.id);
+    if (!service && mongoose.Types.ObjectId.isValid(req.params.id)) {
+      service = await Service.findOne({ 'services._id': req.params.id });
+    }
     if (!service) {
       console.log('❌ Service not found');
       return res.status(404).json({
@@ -1566,7 +1579,10 @@ router.post('/:id/images', auth, upload.array('images', 10), async (req, res) =>
 // Get service images - ALLOW ASSIGNED WORKERS
 router.get('/:id/images', auth, async (req, res) => {
   try {
-    const service = await Service.findById(req.params.id);
+    let service = await Service.findById(req.params.id);
+    if (!service && mongoose.Types.ObjectId.isValid(req.params.id)) {
+      service = await Service.findOne({ 'services._id': req.params.id });
+    }
     
     if (!service) {
       return res.status(404).json({
@@ -1644,7 +1660,10 @@ router.post('/:id/meter-readings', auth, upload.fields([
 
     // Find the service
     console.log('🔍 Finding service:', req.params.id);
-    const service = await Service.findById(req.params.id);
+    let service = await Service.findById(req.params.id);
+    if (!service && mongoose.Types.ObjectId.isValid(req.params.id)) {
+      service = await Service.findOne({ 'services._id': req.params.id });
+    }
     
     if (!service) {
       console.log('❌ Service not found');
@@ -1795,7 +1814,10 @@ router.delete('/:id/meter-readings/:readingId', auth, async (req, res) => {
     console.log('Reading ID:', req.params.readingId);
     console.log('User ID:', req.user._id);
 
-    const service = await Service.findById(req.params.id);
+    let service = await Service.findById(req.params.id);
+    if (!service && mongoose.Types.ObjectId.isValid(req.params.id)) {
+      service = await Service.findOne({ 'services._id': req.params.id });
+    }
     
     if (!service) {
       console.log('Service not found');
@@ -1956,8 +1978,11 @@ router.post('/:id/bulk-images', auth, upload.array('images', 2000), async (req, 
       });
     }
 
-    // 2. Find service
-    const service = await Service.findById(serviceId);
+    // 2. Find service (also fallback if sub-service _id was passed)
+    let service = await Service.findById(serviceId);
+    if (!service && mongoose.Types.ObjectId.isValid(serviceId)) {
+      service = await Service.findOne({ 'services._id': serviceId });
+    }
     if (!service) {
       return res.status(404).json({
         success: false,
@@ -2281,7 +2306,7 @@ router.post('/:id/bulk-images', auth, upload.array('images', 2000), async (req, 
       if (targetIdx !== null && service.services && service.services.length > targetIdx) {
         updateQuery.$push[`services.${targetIdx}.images`] = { $each: finalUploadedImages };
       }
-      await Service.updateOne({ _id: serviceId }, updateQuery);
+      await Service.updateOne({ _id: service._id }, updateQuery);
       console.log('✅ Unique images saved to database');
     }
 
@@ -2365,7 +2390,10 @@ router.delete('/:id/images/:imageId', auth, async (req, res) => {
     console.log('User:', req.user.username);
 
     // Find the service
-    const service = await Service.findById(req.params.id);
+    let service = await Service.findById(req.params.id);
+    if (!service && mongoose.Types.ObjectId.isValid(req.params.id)) {
+      service = await Service.findOne({ 'services._id': req.params.id });
+    }
     if (!service) {
       console.log('❌ Service not found');
       return res.status(404).json({
@@ -2567,7 +2595,10 @@ router.delete('/:id/images-all', auth, async (req, res) => {
     console.log('User role:', req.user.role);
 
     // Find the service
-    const service = await Service.findById(req.params.id);
+    let service = await Service.findById(req.params.id);
+    if (!service && mongoose.Types.ObjectId.isValid(req.params.id)) {
+      service = await Service.findOne({ 'services._id': req.params.id });
+    }
     if (!service) {
       console.log('❌ Service not found');
       return res.status(404).json({
@@ -2717,8 +2748,11 @@ router.post('/:id/ultra-bulk', auth, upload.array('images', 5000), async (req, r
       });
     }
 
-    // 2. Find service
-    const service = await Service.findById(serviceId);
+    // 2. Find service (also fallback if sub-service _id was passed)
+    let service = await Service.findById(serviceId);
+    if (!service && mongoose.Types.ObjectId.isValid(serviceId)) {
+      service = await Service.findOne({ 'services._id': serviceId });
+    }
     if (!service) {
       return res.status(404).json({
         success: false,
@@ -2833,7 +2867,7 @@ router.post('/:id/ultra-bulk', auth, upload.array('images', 5000), async (req, r
     // 7. Save to MongoDB
     if (uploadedImages.length > 0) {
       console.log(`💾 Saving ${uploadedImages.length} images to database...`);
-      const serviceDoc = await Service.findById(serviceId);
+      const serviceDoc = await Service.findById(service._id);
       if (serviceDoc) {
         serviceDoc.images.push(...uploadedImages);
         if (targetIdx !== null && serviceDoc.services && serviceDoc.services.length > targetIdx) {

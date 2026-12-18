@@ -138,7 +138,13 @@ const ServiceDetails = ({ service, onBack, onUpdate, userRole = 'worker', curren
 
       if (response.data.success) {
         setMeterReadings(response.data.service.meterReadings || []);
-        setCurrentService(response.data.service);
+        setCurrentService(prev => ({
+          ...prev,
+          ...response.data.service,
+          _originalId: prev?._originalId || response.data.service._id,
+          serviceIndex: prev?.serviceIndex,
+          isMultiService: prev?.isMultiService
+        }));
         setNewReading({
           startReading: '',
           endReading: ''
@@ -207,7 +213,13 @@ const ServiceDetails = ({ service, onBack, onUpdate, userRole = 'worker', curren
 
       if (response.data.success) {
         setMeterReadings(response.data.service.meterReadings || []);
-        setCurrentService(response.data.service);
+        setCurrentService(prev => ({
+          ...prev,
+          ...response.data.service,
+          _originalId: prev?._originalId || response.data.service._id,
+          serviceIndex: prev?.serviceIndex,
+          isMultiService: prev?.isMultiService
+        }));
         setMessage('✅ Meter reading deleted successfully!');
         setTimeout(() => setMessage(''), 3000);
         

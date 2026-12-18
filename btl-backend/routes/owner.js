@@ -726,11 +726,17 @@ router.patch('/services/:id/assign', async (req, res) => {
       });
     }
 
-    // First, check if service exists AND was created by this owner
-    const service = await Service.findOne({
+    // First, check if service exists AND was created by this owner (also fallback if sub-service _id was passed)
+    let service = await Service.findOne({
       _id: serviceId,
       createdBy: req.user._id
     });
+    if (!service && mongoose.Types.ObjectId.isValid(serviceId)) {
+      service = await Service.findOne({
+        'services._id': serviceId,
+        createdBy: req.user._id
+      });
+    }
 
     if (!service) {
       console.log('❌ Service not found or not created by this owner');
@@ -812,7 +818,7 @@ router.patch('/services/:id/assign', async (req, res) => {
       } else if (allUnassigned) {
         service.assignedTo = null;
       } else {
-        service.assignedTo = firstNonNullWorker;
+        service.assignedTo = workerVal || firstNonNullWorker;
       }
     } else {
       // Assign to entire service (all items)
@@ -832,7 +838,7 @@ router.patch('/services/:id/assign', async (req, res) => {
     await service.save({ validateBeforeSave: false });
 
     // Populate for response
-    const updatedService = await Service.findById(serviceId)
+    const updatedService = await Service.findById(service._id)
       .populate('assignedTo', 'username email contactNumber')
       .populate('createdBy', 'username email contactNumber')
       .populate('services.assignedTo', 'username email contactNumber');

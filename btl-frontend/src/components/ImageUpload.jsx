@@ -5,8 +5,19 @@ import { generateDocument } from '../utils/documentGenerator';
 import { getAddressFromCoordinates, getExactAddressFromCoordinates } from '../utils/geocode';
 
 const ImageUpload = ({ service: serviceProp, serviceId, onImagesAdded, onImageUploaded, userRole = 'worker' }) => {
-  const effectiveServiceId = serviceProp?._id || serviceId;
+  const effectiveServiceId = serviceProp?._originalId || serviceId || serviceProp?._id;
   const service = serviceProp || { _id: effectiveServiceId, images: [] };
+  const resolvedServiceType = String(
+    service?.serviceType ||
+    service?.services?.[service?.serviceIndex ?? 0]?.serviceType ||
+    ''
+  ).toLowerCase();
+  const requiresVehicleNumber = [
+    'mobile-vans',
+    'auto-booming',
+    'auto-stickers',
+    'auto-tops',
+  ].includes(resolvedServiceType);
   // State variables
   const [uploading, setUploading] = useState(false);
   const [message, setMessage] = useState('');
@@ -839,8 +850,12 @@ const ImageUpload = ({ service: serviceProp, serviceId, onImagesAdded, onImageUp
       size: file.size
     });
 
-    setAutoNumberInput('');
-    setPendingCameraFile(file);
+    if (requiresVehicleNumber) {
+      setAutoNumberInput('');
+      setPendingCameraFile(file);
+    } else {
+      await processAndUploadCameraFile(file, '');
+    }
     
     // Reset input
     if (cameraInputRef.current) {
@@ -888,9 +903,13 @@ const ImageUpload = ({ service: serviceProp, serviceId, onImagesAdded, onImageUp
         // Stop camera
         stopCamera();
         
-        // Prompt for Auto Number before watermarking & uploading
-        setAutoNumberInput('');
-        setPendingCameraFile(file);
+        if (requiresVehicleNumber) {
+          // Prompt for Auto / Vehicle Number before watermarking & uploading
+          setAutoNumberInput('');
+          setPendingCameraFile(file);
+        } else {
+          await processAndUploadCameraFile(file, '');
+        }
         
       }, 'image/jpeg', 0.85);
 
@@ -898,6 +917,23 @@ const ImageUpload = ({ service: serviceProp, serviceId, onImagesAdded, onImageUp
       console.error('Webcam capture error:', error);
       setMessage('❌ Photo capture failed');
       stopCamera();
+    }
+  };
+
+  const processAndUploadCameraFile = async (file, autoNumberVal = '') => {
+    if (!file) return;
+
+    const activeCoords = await getFreshLocation();
+    if (activeCoords && activeCoords.latitude && activeCoords.longitude) {
+      try {
+        const { file: stampedFile, exactAddress } = await watermarkImage(file, activeCoords.latitude, activeCoords.longitude, autoNumberVal);
+        await uploadCameraImage(stampedFile, activeCoords, exactAddress, autoNumberVal);
+      } catch (err) {
+        console.error('Watermark execution failed:', err);
+        await uploadCameraImage(file, activeCoords, '', autoNumberVal);
+      }
+    } else {
+      await uploadCameraImage(file, null, '', autoNumberVal);
     }
   };
 
@@ -910,20 +946,7 @@ const ImageUpload = ({ service: serviceProp, serviceId, onImagesAdded, onImageUp
     const file = pendingCameraFile;
     setPendingCameraFile(null);
     setAutoNumberInput('');
-    if (!file) return;
-
-    const activeCoords = await getFreshLocation();
-    if (activeCoords && activeCoords.latitude && activeCoords.longitude) {
-      try {
-        const { file: stampedFile, exactAddress } = await watermarkImage(file, activeCoords.latitude, activeCoords.longitude, trimmedAuto);
-        await uploadCameraImage(stampedFile, activeCoords, exactAddress, trimmedAuto);
-      } catch (err) {
-        console.error('Watermark execution failed:', err);
-        await uploadCameraImage(file, activeCoords, '', trimmedAuto);
-      }
-    } else {
-      await uploadCameraImage(file, null, '', trimmedAuto);
-    }
+    await processAndUploadCameraFile(file, trimmedAuto);
   };
 
   const handleCancelAutoNumberUpload = () => {
