@@ -1,6 +1,29 @@
 // src/utils/geocode.js
 import axios from './api';
 
+// Fallback direct browser reverse geocode (CORS-enabled, no API key required)
+const fetchFallbackAddress = async (lat, lng) => {
+  try {
+    const res = await fetch(
+      `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lng}&localityLanguage=en`
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    const parts = [
+      data.locality,
+      data.city,
+      data.principalSubdivision,
+      data.postcode,
+      data.countryName
+    ]
+      .filter(Boolean)
+      .filter((v, idx, arr) => arr.indexOf(v) === idx);
+    return parts.length > 0 ? parts.join(', ') : null;
+  } catch {
+    return null;
+  }
+};
+
 // Get address from GPS coordinates
 export const getAddressFromCoordinates = async (lat, lng) => {
   try {
@@ -15,13 +38,18 @@ export const getAddressFromCoordinates = async (lat, lng) => {
       if (data.address) {
         const city = data.address.city || data.address.town || data.address.state || '';
         const area = data.address.suburb || data.address.neighbourhood || '';
-        return [area || city, data.address.state].filter(Boolean).join(', ') || 'Location Captured';
+        return [area || city, data.address.state].filter(Boolean).join(', ') || data.display_name || 'Location Captured';
+      }
+      if (data.display_name) {
+        return data.display_name;
       }
     }
-    return 'Location Captured';
+    const fallback = await fetchFallbackAddress(lat, lng);
+    return fallback || 'Location Captured';
   } catch (error) {
     console.error('Error getting address:', error);
-    return 'Location Captured';
+    const fallback = await fetchFallbackAddress(lat, lng);
+    return fallback || 'Location Captured';
   }
 };
 
@@ -50,9 +78,13 @@ export const getExactAddressFromCoordinates = async (lat, lng) => {
         if (parts.length > 0) return parts.join(', ');
       }
     }
+    const fallback = await fetchFallbackAddress(lat, lng);
+    if (fallback) return fallback;
     return `Lat: ${Number(lat).toFixed(6)}, Lng: ${Number(lng).toFixed(6)}`;
   } catch (error) {
     console.error('Error getting exact address:', error);
+    const fallback = await fetchFallbackAddress(lat, lng);
+    if (fallback) return fallback;
     return `Lat: ${Number(lat).toFixed(6)}, Lng: ${Number(lng).toFixed(6)}`;
   }
 };

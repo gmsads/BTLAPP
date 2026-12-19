@@ -1326,28 +1326,18 @@ router.post('/:id/images', auth, upload.array('images', 10), async (req, res) =>
       try {
         const latVal = latitudes[i] ? parseFloat(latitudes[i]) : null;
         const lngVal = longitudes[i] ? parseFloat(longitudes[i]) : null;
+        const { reverseGeocode, isCoordinateString } = require('../utils/reverseGeocode');
         let finalAddress = (locationAddresses[i] || '').trim();
-        if (
-          finalAddress === 'Location Captured' ||
-          finalAddress === 'Live GPS Location Enabled' ||
-          finalAddress === 'Location Recorded'
-        ) {
+        if (isCoordinateString(finalAddress)) {
           finalAddress = '';
         }
 
-        // If address is missing but GPS coordinates exist, reverse-geocode on backend with short timeout
+        // If address is missing or coordinate-only but GPS coordinates exist, reverse-geocode on backend
         if (!finalAddress && latVal && lngVal) {
           try {
-            const axios = require('axios');
-            const geoRes = await axios.get(
-              `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latVal}&lon=${lngVal}&zoom=18&addressdetails=1`,
-              {
-                headers: { 'User-Agent': 'BTLManager/1.0' },
-                timeout: 4000,
-              }
-            );
-            if (geoRes.data?.display_name) {
-              finalAddress = geoRes.data.display_name;
+            const geoData = await reverseGeocode(latVal, lngVal);
+            if (geoData?.display_name) {
+              finalAddress = geoData.display_name;
             }
           } catch (geoErr) {
             // fallback below
@@ -2032,16 +2022,19 @@ router.post('/:id/bulk-images', auth, upload.array('images', 2000), async (req, 
     const captions = Array.isArray(req.body.captions) ? req.body.captions : [];
     
     let locationAddress = req.body.locationAddress || req.body.simpleAddress || '';
+    const { reverseGeocode, isCoordinateString } = require('../utils/reverseGeocode');
+    if (isCoordinateString(locationAddress)) {
+      locationAddress = '';
+    }
     if (!locationAddress && latitude && longitude) {
-      // Quick reverse geocode without blocking
-      setTimeout(() => {
-        fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}`)
-          .then(res => res.json())
-          .then(data => {
-            locationAddress = data.display_name || '';
-          })
-          .catch(() => {});
-      }, 0);
+      try {
+        const geoData = await reverseGeocode(latitude, longitude);
+        if (geoData?.display_name) {
+          locationAddress = geoData.display_name;
+        }
+      } catch {
+        // ignore
+      }
     }
 
     // 6. Create unique prefix for this upload batch

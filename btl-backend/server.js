@@ -70,8 +70,7 @@ app.use('/api/workers', workerRoutes);
 app.use('/api/admin', require('./routes/admin'));
 app.use('/api/locations', require('./routes/locations'));
 // ============ GEOCODING ROUTES ============
-const geocodeCache = new Map();
-const GEOCODE_CACHE_TTL = 10 * 60 * 1000; // 10 minutes
+const { reverseGeocode } = require('./utils/reverseGeocode');
 
 // Get address from GPS coordinates
 app.get('/api/geocode/reverse', async (req, res) => {
@@ -85,33 +84,13 @@ app.get('/api/geocode/reverse', async (req, res) => {
       });
     }
 
-    const cacheKey = `${Number(lat).toFixed(4)},${Number(lng).toFixed(4)}`;
-    const cached = geocodeCache.get(cacheKey);
-    if (cached && Date.now() - cached.ts < GEOCODE_CACHE_TTL) {
-      return res.json({
-        success: true,
-        data: cached.data
+    const data = await reverseGeocode(lat, lng);
+    if (!data) {
+      return res.status(502).json({
+        success: false,
+        message: 'Unable to resolve address from coordinates'
       });
     }
-
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 3500);
-
-    // Call OpenStreetMap API from server (no CORS issues)
-    const response = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`,
-      {
-        headers: {
-          'User-Agent': 'BTLManager/1.0'
-        },
-        signal: controller.signal
-      }
-    );
-    clearTimeout(timeoutId);
-
-    const data = await response.json();
-    if (geocodeCache.size > 1000) geocodeCache.clear();
-    geocodeCache.set(cacheKey, { data, ts: Date.now() });
     
     res.json({
       success: true,

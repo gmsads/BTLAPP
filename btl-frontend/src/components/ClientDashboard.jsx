@@ -505,37 +505,44 @@ const ClientDashboard = ({ user, onLogout }) => {
     position: 'fixed',
     top: 0,
     left: 0,
+    right: 0,
+    bottom: 0,
     width: '100vw',
-    height: '100vh',
+    height: '100dvh',
     backgroundColor: 'rgba(0, 0, 0, 0.95)',
     display: 'flex',
     flexDirection: 'column',
     justifyContent: 'center',
     alignItems: 'center',
     zIndex: 1000,
-    padding: isMobile ? '10px' : '20px',
-    boxSizing: 'border-box'
+    padding: isMobile ? '12px' : '16px 24px',
+    boxSizing: 'border-box',
+    overflow: 'hidden'
   };
 
   const modalContentStyle = {
     position: 'relative',
     width: '100%',
     height: '100%',
+    maxWidth: '1200px',
     display: 'flex',
     flexDirection: 'column',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: isMobile ? '10px' : '20px',
-    boxSizing: 'border-box'
+    gap: isMobile ? '8px' : '10px',
+    padding: isMobile ? '44px 8px 4px' : '12px 68px 4px',
+    boxSizing: 'border-box',
+    overflow: 'hidden'
   };
 
   const modalImageStyle = {
-    width: '100%',
     maxWidth: '100%',
-    height: isMobile ? '60vh' : '70vh',
+    maxHeight: '100%',
+    width: 'auto',
+    height: 'auto',
     objectFit: 'contain',
     borderRadius: '10px',
-    marginBottom: isMobile ? '10px' : '15px'
+    display: 'block'
   };
 
   const navigationButtonStyle = {
@@ -580,18 +587,19 @@ const ClientDashboard = ({ user, onLogout }) => {
     color: 'white',
     textAlign: 'center',
     background: 'rgba(255, 255, 255, 0.1)',
-    padding: isMobile ? '12px' : '15px',
+    padding: isMobile ? '10px 12px' : '12px 16px',
     borderRadius: '10px',
     width: '100%',
     maxWidth: '600px',
-    marginTop: isMobile ? '8px' : '15px',
+    marginTop: 0,
+    flexShrink: 0,
     boxSizing: 'border-box'
   };
 
   const imageCounterStyle = {
     color: 'white',
     fontSize: isMobile ? '14px' : '16px',
-    marginBottom: '8px',
+    marginBottom: '6px',
     fontWeight: 'bold'
   };
 
@@ -599,11 +607,10 @@ const ClientDashboard = ({ user, onLogout }) => {
   const locationBubbleStyle = {
     background: 'rgba(1, 81, 186, 0.9)',
     color: colors.white,
-    padding: isMobile ? '8px 12px' : '10px 15px',
+    padding: isMobile ? '6px 12px' : '8px 16px',
     borderRadius: '20px',
     fontSize: isMobile ? '12px' : '14px',
     fontWeight: '600',
-    marginTop: isMobile ? '8px' : '12px',
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
@@ -612,7 +619,9 @@ const ClientDashboard = ({ user, onLogout }) => {
     transition: 'all 0.3s ease',
     border: `1px solid ${colors.secondary}`,
     width: 'fit-content',
-    margin: '8px auto 0 auto'
+    maxWidth: '100%',
+    flexShrink: 0,
+    margin: '0 auto'
   };
 
   const getStatusColor = (status) => {
@@ -1202,20 +1211,33 @@ const ClientDashboard = ({ user, onLogout }) => {
             {/* Image Container with Location Below */}
             <div style={{ 
               width: '100%', 
-              height: isMobile ? '60vh' : '70vh', 
+              flex: '1 1 auto',
+              minHeight: 0,
               display: 'flex', 
               flexDirection: 'column',
               alignItems: 'center',
-              justifyContent: 'center'
+              justifyContent: 'center',
+              gap: isMobile ? '8px' : '10px',
+              overflow: 'hidden'
             }}>
-              <img 
-                src={selectedService.images[currentImageIndex].url || selectedService.images[currentImageIndex].path} 
-                alt={selectedService.images[currentImageIndex].caption || `Image ${currentImageIndex + 1}`}
-                style={modalImageStyle}
-                onError={(e) => {
-                  e.target.src = 'https://via.placeholder.com/800x600?text=Image+Not+Found';
-                }}
-              />
+              <div style={{
+                width: '100%',
+                flex: '1 1 auto',
+                minHeight: 0,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                overflow: 'hidden'
+              }}>
+                <img 
+                  src={selectedService.images[currentImageIndex].url || selectedService.images[currentImageIndex].path} 
+                  alt={selectedService.images[currentImageIndex].caption || `Image ${currentImageIndex + 1}`}
+                  style={modalImageStyle}
+                  onError={(e) => {
+                    e.target.src = 'https://via.placeholder.com/800x600?text=Image+Not+Found';
+                  }}
+                />
+              </div>
 
               {/* NEW: Location Bubble Below Every Image */}
               <div 
@@ -1290,7 +1312,8 @@ const ClientDashboard = ({ user, onLogout }) => {
               <div style={{ 
                 color: 'rgba(255, 255, 255, 0.6)', 
                 fontSize: '12px', 
-                marginTop: '8px',
+                marginTop: 0,
+                flexShrink: 0,
                 textAlign: 'center'
               }}>
                 Swipe left/right to navigate
@@ -1302,7 +1325,8 @@ const ClientDashboard = ({ user, onLogout }) => {
               <div style={{ 
                 color: 'rgba(255, 255, 255, 0.6)', 
                 fontSize: '12px', 
-                marginTop: '8px' 
+                marginTop: 0,
+                flexShrink: 0
               }}>
                 Use ← → arrow keys to navigate • Esc to close
               </div>
