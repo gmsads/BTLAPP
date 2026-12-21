@@ -1,6 +1,24 @@
 const express = require('express');
 const router = express.Router();
 const Worker = require('../models/Worker');
+const User = require('../models/User');
+const jwt = require('jsonwebtoken');
+
+// Worker profile management is an administrator-only feature.
+router.use(async (req, res, next) => {
+  try {
+    const header = req.get('Authorization') || '';
+    if (!header.startsWith('Bearer ')) return res.status(401).json({ success: false, message: 'Authentication required' });
+    const decoded = jwt.verify(header.slice(7), process.env.JWT_SECRET);
+    const user = await User.findById(decoded.userId).select('role isActive');
+    if (!user || !user.isActive) return res.status(401).json({ success: false, message: 'Invalid or inactive account' });
+    if (user.role !== 'admin') return res.status(403).json({ success: false, message: 'Administrator access required' });
+    req.user = user;
+    next();
+  } catch (_) {
+    return res.status(401).json({ success: false, message: 'Invalid token' });
+  }
+});
 
 // Get all workers
 router.get('/', async (req, res) => {
