@@ -761,6 +761,8 @@ router.patch('/services/:id/assign', async (req, res) => {
 
       const assignedUser = await User.findOne({
         _id: assignedTo,
+        createdBy: req.user._id,
+        isActive: true,
         role: { $in: ['user', 'executive'] }
       });
       
