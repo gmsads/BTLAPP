@@ -40,6 +40,9 @@ const ImageUpload = ({ service: serviceProp, serviceId, onImagesAdded, onImageUp
   const [gpsError, setGpsError] = useState('');
   const [pendingCameraFile, setPendingCameraFile] = useState(null);
   const [autoNumberInput, setAutoNumberInput] = useState('');
+  const [bulkVehicleNumber, setBulkVehicleNumber] = useState('');
+  const isFieldWorker = userRole !== 'admin' && userRole !== 'owner';
+  const directPhotoAllowed = !isFieldWorker || resolvedServiceType === 'no-parking-boards';
   const gpsWatchIdRef = useRef(null);
   
   // Campaign duration helper methods
@@ -154,7 +157,7 @@ const ImageUpload = ({ service: serviceProp, serviceId, onImagesAdded, onImageUp
             marginBottom: '4px',
             fontSize: '12px'
           }}>
-            🛺 Auto No: {image.autoNumber}
+            Vehicle No: {image.autoNumber}
           </div>
         ) : null}
         <div style={{ 
@@ -524,7 +527,11 @@ const ImageUpload = ({ service: serviceProp, serviceId, onImagesAdded, onImageUp
       }
       clearTimeout(locationTimeout);
       
+      if (isFieldWorker && (!Number.isFinite(location?.latitude) || !Number.isFinite(location?.longitude))) {
+        throw new Error('Enable GPS and retry direct photo upload');
+      }
       const formData = new FormData();
+      if (requiresVehicleNumber) formData.append('autoNumber', bulkVehicleNumber.trim().toUpperCase());
       formData.append('serviceId', service._originalId || service._id);
       formData.append('itemId', service._id || '');
       if (service.serviceIndex !== undefined) {
@@ -933,14 +940,14 @@ const ImageUpload = ({ service: serviceProp, serviceId, onImagesAdded, onImageUp
         await uploadCameraImage(file, activeCoords, '', autoNumberVal);
       }
     } else {
-      await uploadCameraImage(file, null, '', autoNumberVal);
+      setMessage('GPS is required to upload camera proof. Enable location and retry.');
     }
   };
 
   const handleConfirmAutoNumberUpload = async () => {
     const trimmedAuto = autoNumberInput.trim();
-    if (!trimmedAuto) {
-      alert('Please enter the Auto Number before saving.');
+    if (!/^[A-Z0-9 -]{4,20}$/.test(trimmedAuto.toUpperCase())) {
+      alert('Please enter a valid Vehicle Number before saving.');
       return;
     }
     const file = pendingCameraFile;
@@ -1085,6 +1092,14 @@ const ImageUpload = ({ service: serviceProp, serviceId, onImagesAdded, onImageUp
   };
 
   const triggerBulkUpload = () => {
+    if (requiresVehicleNumber && !/^[A-Z0-9 -]{4,20}$/.test(bulkVehicleNumber.trim().toUpperCase())) {
+      setMessage('Enter the vehicle number before selecting photos');
+      return;
+    }
+    if (isFieldWorker && gpsStatus !== 'active') {
+      setMessage('Enable GPS before selecting photos');
+      return;
+    }
     if (bulkFileInputRef.current) {
       bulkFileInputRef.current.click();
     }
@@ -1407,7 +1422,7 @@ const ImageUpload = ({ service: serviceProp, serviceId, onImagesAdded, onImageUp
             boxSizing: 'border-box'
           }}>
             <h3 style={{ margin: '0 0 8px 0', color: '#0f172a', fontSize: '18px' }}>
-              🛺 Enter Auto Number
+              Enter Vehicle Number
             </h3>
             <p style={{ margin: '0 0 14px 0', color: '#475569', fontSize: '13px' }}>
               Please enter the Auto / Vehicle Number to save and upload this photo:
@@ -1644,7 +1659,8 @@ const ImageUpload = ({ service: serviceProp, serviceId, onImagesAdded, onImageUp
           gap: '10px',
           flexWrap: 'wrap'
         }}>
-          {(userRole === 'admin' || userRole === 'owner') && (
+          {directPhotoAllowed && requiresVehicleNumber && <input type="text" aria-label="Bulk upload vehicle number" placeholder="Vehicle number for these photos" value={bulkVehicleNumber} maxLength={20} onChange={e => setBulkVehicleNumber(e.target.value.toUpperCase())} />}
+          {directPhotoAllowed && (
             <button
               onClick={triggerBulkUpload}
               disabled={uploading}
@@ -1655,7 +1671,7 @@ const ImageUpload = ({ service: serviceProp, serviceId, onImagesAdded, onImageUp
                 opacity: uploading ? 0.6 : 1
               }}
             >
-              🚀 Upload 
+              {isFieldWorker ? 'Upload Photo' : '🚀 Upload'}
             </button>
           )}
 
