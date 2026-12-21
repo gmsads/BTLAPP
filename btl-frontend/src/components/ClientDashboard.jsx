@@ -132,7 +132,7 @@ const ClientDashboard = ({ user, onLogout }) => {
             status: serviceItem.status || service.status || 'pending',
             assignedTo: serviceItem.assignedTo || (service.assignedTo && !service.services.some(s => s.assignedTo) ? service.assignedTo : null),
             images: finalImages,
-            meterReadings: service.meterReadings || [],
+            meterReadings: (service.meterReadings || []).filter(r => r.itemId ? String(r.itemId) === String(serviceItem._id) : r.serviceIndex != null ? Number(r.serviceIndex) === index : service.services.length === 1),
             isMultiService: true,
             serviceIndex: index,
             totalServices: service.services.length,
@@ -193,6 +193,7 @@ const ClientDashboard = ({ user, onLogout }) => {
     
     const totalDays = getCampaignTotalDays(startDate, endDate);
     if (totalDays <= 0) return 0;
+    const readingsDays = new Set();
     const isVehicleService = service.serviceType === 'mobile-vans';
     const hasMeterReadings = isVehicleService && service.meterReadings && service.meterReadings.length > 0;
     if (hasMeterReadings) {
@@ -202,7 +203,7 @@ const ClientDashboard = ({ user, onLogout }) => {
                        (reading.endImage && reading.endImage.url) || 
                        (reading.startReading !== undefined);
         if (hasImg) {
-          const day = reading.dayNumber || getCampaignDayNumber(reading.date, startDate);
+          const day = getCampaignDayNumber(reading.date, startDate);
           if (day >= 1 && day <= totalDays) {
             readingsDays.add(day);
           }
@@ -271,7 +272,7 @@ const ClientDashboard = ({ user, onLogout }) => {
 
   // Calculate meter reading progress (only applicable to vehicle campaigns)
   const getMeterReadingProgress = (service) => {
-    if (service.serviceType !== 'mobile-vans') {
+    if (service.serviceType !== 'mobile-vans' && !service.serviceType?.startsWith('auto-')) {
       return {
         readingsCount: 0,
         totalDays: 0,
@@ -281,7 +282,8 @@ const ClientDashboard = ({ user, onLogout }) => {
       };
     }
     const readings = service.meterReadings || [];
-    const totalDays = calculateDuration(service.startDate, service.deliveryDate);
+    const totalDays = getCampaignTotalDays(service.startDate, service.deliveryDate || service.endDate);
+    const readingDays = new Set(readings.map(r => getCampaignDayNumber(r.date, service.startDate)).filter(d => d >= 1 && d <= totalDays));
     
     const totalDistance = readings.reduce((sum, reading) => {
       const s = Number(reading.startReading) || 0;
@@ -293,8 +295,8 @@ const ClientDashboard = ({ user, onLogout }) => {
       readingsCount: readings.length,
       totalDays: totalDays,
       totalDistance: totalDistance,
-      progress: totalDays > 0 ? Math.min((readings.length / totalDays) * 100, 100) : 0,
-      isComplete: totalDays > 0 && readings.length >= totalDays
+      progress: totalDays > 0 ? Math.min((readingDays.size / totalDays) * 100, 100) : 0,
+      isComplete: totalDays > 0 && readingDays.size >= totalDays
     };
   };
 
@@ -862,7 +864,7 @@ const ClientDashboard = ({ user, onLogout }) => {
                     </div>
 
                     {/* Meter Reading Progress (if vehicle or has readings) */}
-                    {(meterProgress.readingsCount > 0 || service.serviceType === 'mobile-vans') && (
+                    {(meterProgress.readingsCount > 0 || service.serviceType === 'mobile-vans' || service.serviceType?.startsWith('auto-')) && (
                       <div>
                         <div style={{ 
                           display: 'flex', 
@@ -1385,7 +1387,7 @@ const ClientDashboard = ({ user, onLogout }) => {
             </div>
 
             {/* Meter Readings Table (if any vehicle campaign) */}
-            {workUpdatesService.serviceType === 'mobile-vans' && workUpdatesService.meterReadings && workUpdatesService.meterReadings.length > 0 && (
+            {(workUpdatesService.serviceType === 'mobile-vans' || workUpdatesService.serviceType?.startsWith('auto-')) && workUpdatesService.meterReadings && workUpdatesService.meterReadings.length > 0 && (
               <div style={{ marginBottom: '20px' }}>
                 <h4 style={{ color: colors.primary, fontSize: '15px', marginBottom: '10px' }}>
                   🚗 Daily Meter Distance Log ({workUpdatesService.meterReadings.length} entries)
@@ -1396,6 +1398,7 @@ const ClientDashboard = ({ user, onLogout }) => {
                       <tr style={{ background: colors.background, textAlign: 'left' }}>
                         <th style={{ padding: '8px 10px', borderBottom: `1px solid ${colors.border}` }}>Day</th>
                         <th style={{ padding: '8px 10px', borderBottom: `1px solid ${colors.border}` }}>Date</th>
+                        <th style={{ padding: '8px 10px', borderBottom: `1px solid ${colors.border}` }}>Vehicle Number</th>
                         <th style={{ padding: '8px 10px', borderBottom: `1px solid ${colors.border}` }}>Start (km)</th>
                         <th style={{ padding: '8px 10px', borderBottom: `1px solid ${colors.border}` }}>End (km)</th>
                         <th style={{ padding: '8px 10px', borderBottom: `1px solid ${colors.border}` }}>Distance</th>
@@ -1411,6 +1414,7 @@ const ClientDashboard = ({ user, onLogout }) => {
                           <td style={{ padding: '8px 10px', color: colors.textLight }}>
                             {new Date(reading.date).toLocaleDateString()}
                           </td>
+                          <td style={{ padding: '8px 10px' }}>{reading.vehicleNumber || '—'}</td>
                           <td style={{ padding: '8px 10px' }}>{reading.startReading}</td>
                           <td style={{ padding: '8px 10px' }}>{reading.endReading}</td>
                           <td style={{ padding: '8px 10px', fontWeight: 'bold', color: colors.success }}>
