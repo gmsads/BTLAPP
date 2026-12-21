@@ -335,7 +335,9 @@ const ServiceDetails = ({ service, onBack, onUpdate, userRole = 'worker', curren
     
     let completedCount = 0;
     for (let d = 1; d <= totalDays; d++) {
-      if (readingsDays.has(d) && imagesDays.has(d)) {
+      // Fixed-location services require photo proof, not vehicle meter readings.
+      const photoOnly = ['no-parking-boards', 'pole-boards', 'digital-wall-poster'].includes(serviceObj.serviceType);
+      if (imagesDays.has(d) && (photoOnly || readingsDays.has(d))) {
         completedCount++;
       }
     }
