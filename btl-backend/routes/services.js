@@ -7,6 +7,9 @@ const mongoose = require('mongoose'); // Add this import
 
 const router = express.Router();
 
+// Client visibility is based on explicit verified account association, never a self-entered business name.
+const isServiceClient = (service, user) => user.role === 'client' && Boolean(service.clientId) && String(service.clientId._id || service.clientId) === String(user._id);
+
 // Normalize :id parameter if an expanded sub-service ID (e.g. "<mongoId>_0" or "<mongoId>-0") is passed
 router.param('id', (req, res, next, id) => {
   if (typeof id === 'string') {
@@ -88,6 +91,7 @@ const isUserAuthorizedForService = (service, user) => {
 // Create new service - WITH LOCATION PER SERVICE
 router.post('/', auth, async (req, res) => {
   try {
+    if (!['admin', 'owner'].includes(req.user.role)) return res.status(403).json({ success: false, message: 'Manager access required to create services' });
     console.log('=== SERVICE CREATION WITH LOCATION MAPPING ===');
     console.log('User:', {
       id: req.user._id,
@@ -316,7 +320,11 @@ router.post('/', auth, async (req, res) => {
 
     // Add client ID if provided
     if (clientId) {
-      serviceData.clientId = clientId;
+      if (!mongoose.Types.ObjectId.isValid(clientId)) return res.status(400).json({ success: false, message: 'Invalid client ID' });
+      const User = require('../models/User');
+      const linkedClient = await User.findOne({ _id: clientId, role: 'client', isActive: true, ...(req.user.role === 'owner' ? { createdBy: req.user._id } : {}) }).select('_id');
+      if (!linkedClient) return res.status(403).json({ success: false, message: 'Cannot link this client account' });
+      serviceData.clientId = linkedClient._id;
     }
 
     console.log('Final service data with locations:', serviceData);
@@ -380,27 +388,9 @@ router.get('/my-services', auth, async (req, res) => {
     
     let query = {};
     
-    // If user is a client, show services for their specific business or assigned clientId
+    // Clients can see only explicitly linked services.
     if (req.user.role === 'client') {
-      const orConditions = [];
-      if (req.user._id) {
-        orConditions.push({ clientId: req.user._id });
-      }
-      if (req.user.businessName && req.user.businessName.trim()) {
-        const escaped = req.user.businessName.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        orConditions.push({ businessName: new RegExp(`^${escaped}$`, 'i') });
-      }
-      
-      if (orConditions.length === 0) {
-        console.log('No client ID or business name found for client, returning empty services');
-        return res.json({
-          success: true,
-          services: []
-        });
-      }
-      
-      query = { $or: orConditions };
-      console.log('Client filter - Business Name:', req.user.businessName, 'User ID:', req.user._id);
+      query = { clientId: req.user._id };
     } else {
       // For admin/users, show services they created
       query = { createdBy: req.user._id };
@@ -533,18 +523,28 @@ router.get('/proxy-image', async (req, res) => {
       return res.status(400).json({ success: false, message: 'URL parameter is required' });
     }
 
+    let parsed;
+    try { parsed = new URL(imageUrl); } catch (_) { return res.status(400).json({ success: false, message: 'Invalid image URL' }); }
+    const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
+    if (!cloudName || parsed.protocol !== 'https:' || parsed.hostname !== 'res.cloudinary.com' || parsed.port || parsed.username || parsed.password || !parsed.pathname.startsWith('/' + cloudName + '/')) {
+      return res.status(403).json({ success: false, message: 'Only configured Cloudinary images are allowed' });
+    }
     const axios = require('axios');
     const response = await axios({
       method: 'get',
-      url: imageUrl,
+      url: parsed.href,
       responseType: 'arraybuffer',
+      maxRedirects: 0,
+      maxContentLength: 30 * 1024 * 1024,
       timeout: 10000,
       headers: {
         'Accept': 'image/*'
       }
     });
 
-    const contentType = response.headers['content-type'] || 'image/jpeg';
+    const contentType = response.headers['content-type'] || '';
+    if (!/^image\/(jpeg|png|gif|webp|avif|bmp)(;|$)/i.test(contentType)) return res.status(415).json({ success: false, message: 'Unsupported image type' });
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Type', contentType);
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Cache-Control', 'public, max-age=86400');
@@ -572,10 +572,7 @@ router.get('/:id', auth, async (req, res) => {
       });
     }
 
-    const isClient = req.user.role === 'client' && (
-      (service.clientId && (service.clientId._id || service.clientId).toString() === req.user._id.toString()) ||
-      (service.businessName && req.user.businessName && service.businessName.trim().toLowerCase() === req.user.businessName.trim().toLowerCase())
-    );
+    const isClient = isServiceClient(service, req.user);
 
     // Check if user is authorized (creator, admin, owner, assigned worker, or client)
     if (!isUserAuthorizedForService(service, req.user) && !isClient) {
@@ -744,9 +741,8 @@ router.patch('/:id/assign', auth, async (req, res) => {
 
     // Check if user is authorized (admin OR owner OR creator)
     const isAuthorized = 
-      req.user.role === 'admin' || 
-      req.user.role === 'owner' ||
-      service.createdBy.toString() === req.user._id.toString();
+      req.user.role === 'admin' ||
+      (req.user.role === 'owner' && String(service.createdBy) === String(req.user._id));
 
     if (!isAuthorized) {
       console.log('❌ User not authorized');
@@ -759,7 +755,8 @@ router.patch('/:id/assign', auth, async (req, res) => {
     // Validate worker exists
     if (assignedTo) {
       const User = require('../models/User');
-      const assignedUser = await User.findById(assignedTo);
+      if (!mongoose.Types.ObjectId.isValid(assignedTo)) return res.status(400).json({ success: false, message: 'Invalid worker ID' });
+      const assignedUser = await User.findOne({ _id: assignedTo, isActive: true, ...(req.user.role === 'owner' ? { createdBy: req.user._id } : {}) });
       
       if (!assignedUser) {
         return res.status(404).json({
@@ -944,10 +941,7 @@ router.post('/:id/export-ppt', auth, async (req, res) => {
       });
     }
 
-    const isClient = req.user.role === 'client' && (
-      (service.clientId && (service.clientId._id || service.clientId).toString() === req.user._id.toString()) ||
-      (service.businessName && req.user.businessName && service.businessName.trim().toLowerCase() === req.user.businessName.trim().toLowerCase())
-    );
+    const isClient = isServiceClient(service, req.user);
 
     if (!isUserAuthorizedForService(service, req.user) && !isClient) {
       return res.status(403).json({
@@ -1588,10 +1582,7 @@ router.get('/:id/images', auth, async (req, res) => {
     }
 
     // FIXED: Allow creator, admin, owner, client of service, and assigned workers to view images
-    const isClient = req.user.role === 'client' && (
-      (service.clientId && (service.clientId._id || service.clientId).toString() === req.user._id.toString()) ||
-      (service.businessName && req.user.businessName && service.businessName.trim().toLowerCase() === req.user.businessName.trim().toLowerCase())
-    );
+    const isClient = isServiceClient(service, req.user);
 
     const isAuthorized = isUserAuthorizedForService(service, req.user) || isClient;
 
@@ -1814,6 +1805,7 @@ router.get('/check/:id', auth, async (req, res) => {
   try {
     const service = await Service.findById(req.params.id);
     if (service) {
+      if (!isUserAuthorizedForService(service, req.user) && !isServiceClient(service, req.user)) return res.status(403).json({ success: false, message: 'Not authorized to access this service' });
       res.json({
         success: true,
         message: 'Service exists',
