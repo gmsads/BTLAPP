@@ -95,6 +95,7 @@ const WorkerDashboard = ({ user, onLogout }) => {
               status: serviceItem.status || service.status || 'pending',
               assignedTo: itemAssignedTo || user,
               images: itemImages,
+              meterReadings: (service.meterReadings || []).filter(r => r.itemId ? String(r.itemId) === String(serviceItem._id) : r.serviceIndex != null ? Number(r.serviceIndex) === index : service.services.length === 1),
               isMultiService: true,
               serviceIndex: index,
               serviceName: `${service.businessName} - ${serviceItem.serviceType === 'other' ? serviceItem.customServiceType : serviceItem.serviceType}`
