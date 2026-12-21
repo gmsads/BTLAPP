@@ -1,0 +1,59 @@
+name: Staging dependency audit
+
+on:
+  push:
+    branches: [staging]
+    paths:
+      - '.github/workflows/staging-dependency-audit.yml'
+      - 'btl-backend/package*.json'
+      - 'btl-frontend/package*.json'
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - directory: btl-backend
+            audit_flags: --omit=dev
+          - directory: btl-frontend
+            audit_flags: ''
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Audit locked dependencies (no installation or scripts)
+        working-directory: ${{ matrix.directory }}
+        shell: bash
+        run: |
+          set +e
+          npm audit --json ${{ matrix.audit_flags }} > "$RUNNER_TEMP/btl-audit.json"
+          status=$?
+          set -e
+          node - "$RUNNER_TEMP/btl-audit.json" "$status" <<'NODE'
+          const fs = require('fs');
+          const file = process.argv[2];
+          const exitCode = Number(process.argv[3]);
+          const report = JSON.parse(fs.readFileSync(file, 'utf8'));
+          if (report.error || !report.metadata?.vulnerabilities) {
+            console.error('Dependency audit did not return a valid vulnerability report.');
+            process.exit(1);
+          }
+          console.log('Vulnerability summary:', JSON.stringify(report.metadata.vulnerabilities));
+          for (const [name, finding] of Object.entries(report.vulnerabilities || {})) {
+            if (!['critical', 'high'].includes(finding.severity) && !finding.isDirect) continue;
+            const fix = finding.fixAvailable;
+            const remedy = typeof fix === 'object' ? { package: fix.name, version: fix.version, major: fix.isSemVerMajor } : fix;
+            console.log(JSON.stringify({ package: name, severity: finding.severity, direct: finding.isDirect, range: finding.range, fix: remedy }));
+          }
+          console.log('npm audit exit status:', exitCode);
+          if (report.metadata.vulnerabilities.critical || report.metadata.vulnerabilities.high) process.exit(1);
+          NODE
