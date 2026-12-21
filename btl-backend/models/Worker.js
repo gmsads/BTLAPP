@@ -54,9 +54,8 @@ const workerSchema = new mongoose.Schema({
 });
 
 // Update the updatedAt field on save
-workerSchema.pre('save', function(next) {
+workerSchema.pre('save', function() {
   this.updatedAt = Date.now();
-  next();
 });
 
 module.exports = mongoose.model('Worker', workerSchema);

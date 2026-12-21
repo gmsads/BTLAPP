@@ -355,10 +355,10 @@ meterReadings: [{
 });
 
 // Middleware to handle backward compatibility and calculate totalQuantity
-serviceSchema.pre('save', function(next) {
+serviceSchema.pre('save', function() {
   // Validate end date
   if (this.endDate && this.startDate && this.endDate <= this.startDate) {
-    return next(new Error('End date must be after start date'));
+    throw new Error('End date must be after start date');
   }
   
   // Calculate total quantity
@@ -395,7 +395,7 @@ serviceSchema.pre('save', function(next) {
   
   // Validate that we have at least one service
   if (!this.services || this.services.length === 0) {
-    return next(new Error('At least one service is required'));
+    throw new Error('At least one service is required');
   }
   
   // Set primary location from first service if not set
@@ -403,7 +403,6 @@ serviceSchema.pre('save', function(next) {
     this.primaryLocation = this.services[0].location;
   }
   
-  next();
 });
 
 // Virtual for checking if any service requires end date
