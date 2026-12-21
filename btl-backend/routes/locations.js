@@ -233,6 +233,11 @@ router.post('/permission', auth, async (req, res) => {
   }
 });
 
+// Owners may see only themselves and their own workers; admins retain global access.
+const trackingUserScope = user => user.role === 'admin'
+  ? { role: { $in: ['user', 'executive', 'admin', 'owner'] } }
+  : { $or: [{ _id: user._id }, { createdBy: user._id, role: { $in: ['user', 'executive'] } }] };
+
 // 3. Get all live workers' locations (for Admin & Owner)
 router.get('/live', managerAuth, async (req, res) => {
   try {
@@ -242,15 +247,15 @@ router.get('/live', managerAuth, async (req, res) => {
     const now = Date.now();
     const ONE_HOUR_MS = 60 * 60 * 1000; // 1 hour threshold
 
-    const [users, activeServices, workerProfiles, recentLogs] = await Promise.all([
-      User.find({
-        role: { $in: ['user', 'admin', 'owner'] }
-      }).select('username contactNumber email role lastKnownLocation locationPermissionGranted updatedAt createdAt').lean(),
+    const users = await User.find(trackingUserScope(req.user)).select('username contactNumber email role lastKnownLocation locationPermissionGranted updatedAt createdAt').lean();
+    const [activeServices, workerProfiles, recentLogs] = await Promise.all([
       Service.find({
-        status: { $in: ['pending', 'active'] }
+        status: { $in: ['pending', 'active'] },
+        ...(req.user.role === 'owner' ? { createdBy: req.user._id } : {})
       }).select('businessName serviceType services assignedTo primaryLocation startDate deliveryDate').lean(),
-      Worker.find().select('workerName contactNumber serviceType vehicleDetails').lean(),
+      Worker.find({ contactNumber: { $in: users.map(u => u.contactNumber).filter(Boolean) } }).select('workerName contactNumber serviceType vehicleDetails').lean(),
       LocationLog.find({
+        user: { $in: users.map(u => u._id) },
         recordedAt: { $gte: new Date(now - 2 * ONE_HOUR_MS) }
       }).select('user coordinates recordedAt').sort({ recordedAt: -1 }).lean()
     ]);
@@ -377,6 +382,9 @@ router.get('/live', managerAuth, async (req, res) => {
 router.get('/history/:userId', managerAuth, async (req, res) => {
   try {
     const { userId } = req.params;
+    if (!/^[a-fA-F0-9]{24}$/.test(userId)) return res.status(400).json({ success: false, message: 'Invalid user ID' });
+    const worker = await User.findOne({ $and: [{ _id: userId }, trackingUserScope(req.user)] }).select('username contactNumber');
+    if (!worker) return res.status(403).json({ success: false, message: 'Not authorized to view this location history' });
     const { date } = req.query; // optional YYYY-MM-DD
 
     let startOfDay, endOfDay;
@@ -428,7 +436,6 @@ router.get('/history/:userId', managerAuth, async (req, res) => {
       }
     }
 
-    const worker = await User.findById(userId).select('username contactNumber');
 
     res.json({
       success: true,
