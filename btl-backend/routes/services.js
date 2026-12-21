@@ -467,52 +467,16 @@ router.get('/assigned-to-me', auth, async (req, res) => {
   }
 });
 
-// Get all public service locations for homepage map
-router.get('/public-locations', async (req, res) => {
-  try {
-    const services = await Service.find({}, 'businessName services status location primaryLocation serviceType customServiceType quantity').lean();
-    const locations = [];
-    
-    services.forEach(service => {
-      if (service.services && Array.isArray(service.services) && service.services.length > 0) {
-        service.services.forEach(item => {
-          if (item.location && item.location.address) {
-            locations.push({
-              businessName: service.businessName,
-              serviceType: item.serviceType === 'other' ? item.customServiceType : item.serviceType,
-              address: item.location.address,
-              coordinates: item.location.coordinates || null,
-              status: item.status || 'pending',
-              quantity: item.quantity || 0
-            });
-          }
-        });
-      } else {
-        const loc = service.location || service.primaryLocation;
-        if (loc && loc.address) {
-          locations.push({
-            businessName: service.businessName,
-            serviceType: service.serviceType === 'other' ? service.customServiceType : service.serviceType,
-            address: loc.address,
-            coordinates: loc.coordinates || null,
-            status: service.status || 'pending',
-            quantity: service.quantity || 0
-          });
-        }
-      }
-    });
-
-    res.json({
-      success: true,
-      locations
-    });
-  } catch (error) {
-    console.error('Error fetching public locations:', error);
-    res.status(500).json({
-      success: false,
-      message: 'Failed to fetch public locations'
-    });
-  }
+// Public coverage is intentionally independent of campaign records.
+// Keep the legacy locations array empty so cached clients cannot expose private details.
+router.get('/public-locations', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    success: true,
+    locations: [],
+    coverage: { region: 'Hyderabad', type: 'general geographic reference' },
+    message: 'Exact campaign locations are available only in authorized dashboards.'
+  });
 });
 
 // Proxy image requests to bypass browser CORS limits on CDN / Cloudinary assets
