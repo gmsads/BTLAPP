@@ -359,3 +359,115 @@ jobs:
             gzip -n -c "$RUNNER_TEMP/mongoose-files.json" | base64
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+  report-security-candidate:
+    if: contains(github.event.head_commit.message, 'report security candidates')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - directory: btl-backend
+            flags: --omit=dev
+          - directory: btl-frontend
+            flags: ''
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Remove only unreferenced report packages or pin audited candidates
+        working-directory: ${{ matrix.directory }}
+        shell: bash
+        run: |
+          for pkg in sharp pptxgenjs exceljs; do
+            if ! node -e 'process.exit(require("./package.json").dependencies[process.argv[1]] ? 0 : 1)' "$pkg"; then continue; fi
+            set +e
+            git grep -li "$pkg" -- . ':!package.json' ':!package-lock.json' > "$RUNNER_TEMP/refs-$pkg"
+            status=$?
+            set -e
+            if [ "$status" -eq 1 ]; then
+              echo "$pkg: no tracked references; testing removal"
+              npm uninstall "$pkg" --package-lock-only --ignore-scripts
+            elif [ "$status" -eq 0 ]; then
+              echo "$pkg: tracked references exist"
+              cat "$RUNNER_TEMP/refs-$pkg"
+              case "$pkg" in
+                sharp) npm install sharp@0.35.6 --save-exact --package-lock-only --ignore-scripts ;;
+                pptxgenjs) npm install pptxgenjs@4.0.0 --save-exact --package-lock-only --ignore-scripts ;;
+                exceljs)
+                  if npm view unzipper@0.12.5 version >/dev/null 2>&1; then
+                    npm pkg set overrides.unzipper=0.12.5
+                    npm install --package-lock-only --ignore-scripts
+                  else
+                    echo 'No verified patched unzipper version available; retaining existing ExcelJS instead of unsafe major downgrade'
+                  fi ;;
+              esac
+            else
+              exit "$status"
+            fi
+          done
+      - name: Test patched PWA plugin candidate
+        if: matrix.directory == 'btl-frontend'
+        working-directory: btl-frontend
+        run: npm install --save-dev --save-exact vite-plugin-pwa@1.1.0 --package-lock-only --ignore-scripts
+      - name: Clean install and report library smoke tests
+        working-directory: ${{ matrix.directory }}
+        run: |
+          npm ci --ignore-scripts
+          node --input-type=commonjs - <<'NODE'
+          const assert=require('node:assert/strict');
+          const deps=require('./package.json').dependencies;
+          (async()=>{
+            if(deps.sharp){
+              const sharp=require('sharp'); const png=await sharp({create:{width:8,height:8,channels:3,background:'#0000ff'}}).png().toBuffer();
+              assert.equal((await sharp(png).metadata()).width,8);
+              console.log('Sharp image transformation passed');
+            }
+            if(deps.pptxgenjs){
+              const PptxGenJS=require('pptxgenjs');const p=new PptxGenJS();const slide=p.addSlide();slide.addText('STAGING UAT ONLY',{x:1,y:1,w:4,h:1});
+              slide.addImage({data:'image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j2oQAAAAASUVORK5CYII=',x:1,y:2,w:1,h:1});
+              const b=await p.write({outputType:'nodebuffer'}); assert.equal(Buffer.from(b).subarray(0,2).toString(),'PK'); console.log('PPTX text and image export passed');
+            }
+            if(deps.exceljs){
+              const ExcelJS=require('exceljs'); const wb=new ExcelJS.Workbook();const sheet=wb.addWorksheet('UAT');sheet.addRow(['STAGING UAT ONLY',2]); const b=await wb.xlsx.writeBuffer(); const read=new ExcelJS.Workbook();await read.xlsx.load(b);assert.equal(read.getWorksheet('UAT').getCell('B1').value,2); console.log('Excel XLSX write and read passed');
+            }
+            if(deps.jspdf){const {jsPDF}=require('jspdf');const doc=new jsPDF();doc.text('STAGING UAT ONLY',10,10);assert(doc.output('arraybuffer').byteLength>500);console.log('PDF export passed');}
+          })().catch(e=>{console.error(e.message);process.exitCode=1});
+          NODE
+      - name: Build frontend and check PWA output
+        if: matrix.directory == 'btl-frontend'
+        working-directory: btl-frontend
+        run: |
+          npm run build
+          test -f dist/index.html
+          test -f dist/sw.js
+          test -f dist/manifest.webmanifest
+      - name: Backend source syntax
+        if: matrix.directory == 'btl-backend'
+        working-directory: btl-backend
+        run: |
+          node --check server.js
+          find routes models middleware utils -name '*.js' -exec node --check {} \;
+      - name: Audit and export tested report dependency manifests
+        working-directory: ${{ matrix.directory }}
+        run: |
+          npm audit --json ${{ matrix.flags }} > "$RUNNER_TEMP/report-audit.json" || true
+          node - "$RUNNER_TEMP/report-audit.json" "$RUNNER_TEMP/report-files.json" <<'NODE'
+          const fs=require('fs'); const report=JSON.parse(fs.readFileSync(process.argv[2]));
+          if(report.error||!report.metadata?.vulnerabilities)process.exit(1);
+          console.log('Report candidate audit:',JSON.stringify(report.metadata.vulnerabilities));
+          for(const [name,v] of Object.entries(report.vulnerabilities||{})) console.log(JSON.stringify({name,severity:v.severity,fix:v.fixAvailable}));
+          const files={};for(const file of ['package.json','package-lock.json'])files[file]=fs.readFileSync(file,'utf8');
+          for(const entry of Object.values(JSON.parse(files['package-lock.json']).packages||{}))if(entry.resolved&&entry.resolved.startsWith('http')){const u=new URL(entry.resolved);if(u.username||u.password||u.search||u.hash||u.hostname!=='registry.npmjs.org')throw Error('Unexpected registry');}
+          fs.writeFileSync(process.argv[3],JSON.stringify(files));
+          NODE
+          {
+            echo '### Verified report dependency export'
+            sha256sum "$RUNNER_TEMP/report-files.json"
+            echo '```text'
+            gzip -n -c "$RUNNER_TEMP/report-files.json" | base64
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
