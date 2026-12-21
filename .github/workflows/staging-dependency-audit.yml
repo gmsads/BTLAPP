@@ -114,3 +114,25 @@ jobs:
             ${{ matrix.directory }}/package.json
             ${{ matrix.directory }}/package-lock.json
           retention-days: 2
+      - name: Provide verified lockfile export in job summary
+        working-directory: ${{ matrix.directory }}
+        shell: bash
+        run: |
+          node - <<'NODE'
+          const fs = require('fs');
+          const lock = JSON.parse(fs.readFileSync('package-lock.json', 'utf8'));
+          for (const entry of Object.values(lock.packages || {})) {
+            if (entry.resolved && entry.resolved.startsWith('http')) {
+              const u = new URL(entry.resolved);
+              if (u.username || u.password || u.search || u.hash || u.hostname !== 'registry.npmjs.org') throw new Error('Unexpected registry URL; export refused');
+            }
+          }
+          NODE
+          git diff --exit-code -- package.json
+          {
+            echo '### Verified lockfile export'
+            sha256sum package-lock.json
+            echo '```text'
+            gzip -n -c package-lock.json | base64
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
