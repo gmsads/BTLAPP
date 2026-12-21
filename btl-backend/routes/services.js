@@ -1627,6 +1627,31 @@ router.get('/:id/images', auth, async (req, res) => {
 });
 
 // ========== METER READINGS - ADD (WITH START AND END IMAGES) ==========
+// Stable service-item and vehicle scoping for meter readings.
+const getMeterItem = (service, req) => {
+  const items = service.services || [];
+  if (!items.length) return { item: null, index: null };
+  const raw = req.body?.serviceIndex ?? req.query?.serviceIndex ?? req.extractedServiceIndex;
+  const itemId = req.body?.itemId ?? req.query?.itemId;
+  let index = itemId ? items.findIndex(s => String(s._id) === String(itemId)) : raw !== undefined && raw !== '' ? Number(raw) : items.findIndex(s => String(s._id) === String(req.params.id));
+  if (!itemId && raw === undefined && index < 0 && items.length === 1) index = 0;
+  if (!Number.isInteger(index) || index < 0 || index >= items.length || (raw !== undefined && Number(raw) !== index)) return null;
+  return { item: items[index], index };
+};
+const meterItemAuthorized = (service, target, user) => {
+  const id = String(user._id || user.id);
+  const same = value => value && String(value._id || value) === id;
+  if (user.role === 'admin' || same(service.createdBy)) return true;
+  if (target.item) return same(target.item.assignedTo) || (!service.services.some(s => s.assignedTo) && same(service.assignedTo));
+  return same(service.assignedTo);
+};
+const meterMatchesItem = (reading, target, service) => {
+  if (!target.item) return !reading.itemId && reading.serviceIndex == null;
+  if (reading.itemId) return String(reading.itemId) === String(target.item._id);
+  if (reading.serviceIndex != null) return Number(reading.serviceIndex) === target.index;
+  return service.services.length === 1;
+};
+
 router.post('/:id/meter-readings', auth, upload.fields([
   { name: 'startImage', maxCount: 1 },
   { name: 'endImage', maxCount: 1 }
@@ -1650,7 +1675,7 @@ router.post('/:id/meter-readings', auth, upload.fields([
       });
     }
 
-    if (parseFloat(endReading) <= parseFloat(startReading)) {
+    if (!Number.isFinite(Number(startReading)) || !Number.isFinite(Number(endReading)) || Number(startReading) < 0 || Number(endReading) <= Number(startReading)) {
       console.log('❌ End reading must be greater');
       return res.status(400).json({
         success: false,
@@ -1676,7 +1701,14 @@ router.post('/:id/meter-readings', auth, upload.fields([
     console.log('✅ Service found:', service.businessName);
 
     // Check if user is authorized (creator, admin, owner, or assigned worker)
-    const isAuthorized = isUserAuthorizedForService(service, req.user);
+    const target = getMeterItem(service, req);
+    if (!target) return res.status(400).json({ success: false, message: 'Select a valid service item' });
+    const serviceType = target.item?.serviceType || service.serviceType;
+    const vehicleNumber = String(req.body.vehicleNumber || '').trim().toUpperCase();
+    if ((serviceType === 'mobile-vans' || serviceType?.startsWith('auto-')) && !/^[A-Z0-9 -]{4,20}$/.test(vehicleNumber)) {
+      return res.status(400).json({ success: false, message: 'Vehicle number is required for Auto and Mobile Van readings' });
+    }
+    const isAuthorized = meterItemAuthorized(service, target, req.user);
 
     if (!isAuthorized) {
       console.log('❌ User not authorized');
@@ -1691,7 +1723,10 @@ router.post('/:id/meter-readings', auth, upload.fields([
     // Prepare meter reading object
     const meterReading = {
       date: new Date(),
-      dayNumber: service.meterReadings ? service.meterReadings.length + 1 : 1,
+      dayNumber: (service.meterReadings || []).filter(r => meterMatchesItem(r, target, service) && (r.vehicleNumber || '') === vehicleNumber).length + 1,
+      itemId: target.item?._id,
+      serviceIndex: target.index == null ? undefined : target.index,
+      vehicleNumber,
       startReading: parseFloat(startReading),
       endReading: parseFloat(endReading),
       unit: 'km',
@@ -1828,7 +1863,9 @@ router.delete('/:id/meter-readings/:readingId', auth, async (req, res) => {
     }
 
     // Check if user is authorized (creator, admin, owner, or assigned worker)
-    const isAuthorized = isUserAuthorizedForService(service, req.user);
+    const target = getMeterItem(service, req);
+    if (!target) return res.status(400).json({ success: false, message: 'Select a valid service item' });
+    const isAuthorized = meterItemAuthorized(service, target, req.user);
 
     if (!isAuthorized) {
       console.log('User not authorized to delete meter reading');
@@ -1844,7 +1881,7 @@ router.delete('/:id/meter-readings/:readingId', auth, async (req, res) => {
     const readingIndex = service.meterReadings.findIndex(reading => {
       const readingId = reading._id ? reading._id.toString() : null;
       console.log(`Comparing: ${readingId} with ${req.params.readingId}`);
-      return readingId === req.params.readingId;
+      return readingId === req.params.readingId && meterMatchesItem(reading, target, service);
     });
     
     console.log('Reading index found:', readingIndex);
