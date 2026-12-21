@@ -136,3 +136,96 @@ jobs:
             gzip -n -c package-lock.json | base64
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+  critical-remediation-candidate:
+    if: contains(github.event.head_commit.message, 'critical remediation')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - directory: btl-backend
+            audit_flags: --omit=dev
+          - directory: btl-frontend
+            audit_flags: ''
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify Fast2SMS source references before removing unused package
+        if: matrix.directory == 'btl-backend'
+        shell: bash
+        run: |
+          set +e
+          git grep -li fast2sms -- btl-backend ':!btl-backend/package.json' ':!btl-backend/package-lock.json' > "$RUNNER_TEMP/sms-refs"
+          status=$?
+          set -e
+          if [ "$status" -eq 1 ]; then
+            echo 'No tracked Fast2SMS source or configuration references found; testing removal.'
+            cd btl-backend
+            npm uninstall fast2sms --package-lock-only --ignore-scripts
+          elif [ "$status" -eq 0 ]; then
+            echo 'Fast2SMS references exist; do not remove until migration is reviewed.'
+            cat "$RUNNER_TEMP/sms-refs"
+          else
+            exit "$status"
+          fi
+      - name: Test targeted patched jsPDF version
+        if: matrix.directory == 'btl-frontend'
+        working-directory: btl-frontend
+        run: npm install jspdf@4.2.1 --save-exact --package-lock-only --ignore-scripts
+      - name: Verify clean install
+        working-directory: ${{ matrix.directory }}
+        run: npm ci --ignore-scripts
+      - name: Frontend build and synthetic PDF smoke test
+        if: matrix.directory == 'btl-frontend'
+        working-directory: btl-frontend
+        run: |
+          npm run build
+          node --input-type=module -e 'import {jsPDF} from "jspdf"; const doc = new jsPDF(); doc.text("BTL staging PDF smoke test", 10, 10); if (doc.output("arraybuffer").byteLength < 500) process.exit(1); console.log("PDF smoke test passed");'
+      - name: Backend syntax and existing package load check
+        if: matrix.directory == 'btl-backend'
+        working-directory: btl-backend
+        run: |
+          node --check server.js
+          find routes models middleware utils -name '*.js' -exec node --check {} \;
+          node -e 'require("mongoose"); require("express"); console.log("Core dependencies load")'
+      - name: Audit targeted candidate and export changed manifests
+        working-directory: ${{ matrix.directory }}
+        shell: bash
+        run: |
+          npm audit --json ${{ matrix.audit_flags }} > "$RUNNER_TEMP/critical-audit.json" || true
+          node - "$RUNNER_TEMP/critical-audit.json" <<'NODE'
+          const fs = require('fs');
+          const report = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+          if (report.error || !report.metadata?.vulnerabilities) process.exit(1);
+          console.log('Targeted candidate audit:', JSON.stringify(report.metadata.vulnerabilities));
+          for (const [name, v] of Object.entries(report.vulnerabilities || {})) if (v.severity === 'critical') console.log('Critical remaining:', name);
+          NODE
+          git diff --stat -- package.json package-lock.json
+          if git diff --quiet -- package.json package-lock.json; then
+            echo 'No candidate manifest change' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          node - "$RUNNER_TEMP/critical-manifests.json" <<'NODE'
+          const fs = require('fs');
+          const manifest = fs.readFileSync('package.json', 'utf8');
+          const lockfile = fs.readFileSync('package-lock.json', 'utf8');
+          for (const entry of Object.values(JSON.parse(lockfile).packages || {})) {
+            if (entry.resolved && entry.resolved.startsWith('http')) {
+              const u = new URL(entry.resolved);
+              if (u.username || u.password || u.search || u.hash || u.hostname !== 'registry.npmjs.org') throw new Error('Unexpected registry URL; export refused');
+            }
+          }
+          fs.writeFileSync(process.argv[2], JSON.stringify({manifest, lockfile}));
+          NODE
+          {
+            echo '### Verified targeted candidate export'
+            sha256sum "$RUNNER_TEMP/critical-manifests.json"
+            echo '```text'
+            gzip -n -c "$RUNNER_TEMP/critical-manifests.json" | base64
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
