@@ -77,39 +77,12 @@ const auth = async (req, res, next) => {
 // Helper to check if a user is authorized for service operations (admin, owner, creator, or assigned worker)
 const isUserAuthorizedForService = (service, user) => {
   if (!service || !user) return false;
-  if (user.role === 'admin' || user.role === 'owner') return true;
-
-  const userIdStr = (user._id || user.id || user).toString();
-  const usernameLower = (user.username || '').trim().toLowerCase();
-
-  // Check creator
-  const createdById = service.createdBy?._id || service.createdBy;
-  if (createdById && createdById.toString() === userIdStr) return true;
-
-  // Check parent-level assigned worker
-  const assignedToId = service.assignedTo?._id || service.assignedTo;
-  if (assignedToId && assignedToId.toString() === userIdStr) return true;
-  if (usernameLower && service.assignedTo?.username && service.assignedTo.username.trim().toLowerCase() === usernameLower) {
-    return true;
-  }
-
-  // Check sub-services assigned worker
-  if (service.services && Array.isArray(service.services)) {
-    const isSubAssigned = service.services.some(s => {
-      const subWorkerId = s.assignedTo?._id || s.assignedTo;
-      if (subWorkerId && subWorkerId.toString() === userIdStr) return true;
-      if (usernameLower && s.assignedTo?.username && s.assignedTo.username.trim().toLowerCase() === usernameLower) return true;
-      return false;
-    });
-    if (isSubAssigned) return true;
-  }
-
-  // Allow active authenticated field workers (role: 'user' or 'executive') so partially-synced assignments never block field uploads
-  if ((user.role === 'user' || user.role === 'executive') && user.isActive !== false) {
-    return true;
-  }
-
-  return false;
+  if (user.role === 'admin') return true;
+  const userId = String(user._id || user.id);
+  const same = value => value && String(value._id || value) === userId;
+  if (same(service.createdBy)) return true;
+  if (same(service.assignedTo)) return true;
+  return (service.services || []).some(item => same(item.assignedTo));
 };
 
 // Create new service - WITH LOCATION PER SERVICE
@@ -1308,6 +1281,29 @@ router.post('/:id/images', auth, upload.array('images', 10), async (req, res) =>
       targetIdx = 0;
     }
 
+    // Resolve the actual stored item, never trust a caller-supplied service type.
+    if (service.services?.length === 1 && targetIdx == null) targetIdx = 0;
+    if (service.services?.length && (!Number.isInteger(targetIdx) || !service.services[targetIdx])) {
+      return res.status(400).json({ success: false, message: 'Select a valid service item' });
+    }
+    const proofTarget = { item: service.services?.[targetIdx] || null, index: targetIdx };
+    if (!meterItemAuthorized(service, proofTarget, req.user)) {
+      return res.status(403).json({ success: false, message: 'Not authorized for this service item' });
+    }
+    const proofType = proofTarget.item?.serviceType || service.serviceType;
+    const proofNumbers = req.body.autoNumber || req.body.autoNumbers;
+    const getProofNumber = i => String(Array.isArray(proofNumbers) ? proofNumbers[i] || '' : proofNumbers || '').trim().toUpperCase();
+    if ((proofType === 'mobile-vans' || proofType?.startsWith('auto-')) && req.files.some((_, i) => !/^[A-Z0-9 -]{4,20}$/.test(getProofNumber(i)))) {
+      return res.status(400).json({ success: false, message: 'Vehicle number is required for every Auto and Mobile Van proof photo' });
+    }
+    if (req.user.role === 'user' || req.user.role === 'executive') {
+      const validCoord = (v, min, max) => v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v)) && Number(v) >= min && Number(v) <= max;
+      const coordinateAt = (v, i) => Array.isArray(v) ? v[i] : v;
+      if (req.files.some((_, i) => !validCoord(coordinateAt(req.body.latitude, i), -90, 90) || !validCoord(coordinateAt(req.body.longitude, i), -180, 180))) {
+        return res.status(400).json({ success: false, message: 'GPS coordinates are required for worker proof uploads' });
+      }
+    }
+
     const resolvedItemId = targetIdx !== null && service.services?.[targetIdx] ? (service.services[targetIdx]._id || service.services[targetIdx].id || req.body.itemId || null) : (req.body.itemId || null);
     const resolvedServiceType = targetIdx !== null && service.services?.[targetIdx] ? (service.services[targetIdx].serviceType || req.body.serviceType || null) : (req.body.serviceType || null);
 
@@ -2059,6 +2055,29 @@ router.post('/:id/bulk-images', auth, upload.array('images', 2000), async (req, 
       if (foundIdx !== -1) targetIdx = foundIdx;
     }
 
+    // Resolve the actual stored item, never trust a caller-supplied service type.
+    if (service.services?.length === 1 && targetIdx == null) targetIdx = 0;
+    if (service.services?.length && (!Number.isInteger(targetIdx) || !service.services[targetIdx])) {
+      return res.status(400).json({ success: false, message: 'Select a valid service item' });
+    }
+    const proofTarget = { item: service.services?.[targetIdx] || null, index: targetIdx };
+    if (!meterItemAuthorized(service, proofTarget, req.user)) {
+      return res.status(403).json({ success: false, message: 'Not authorized for this service item' });
+    }
+    const proofType = proofTarget.item?.serviceType || service.serviceType;
+    const proofNumbers = req.body.autoNumber || req.body.autoNumbers;
+    const getProofNumber = i => String(Array.isArray(proofNumbers) ? proofNumbers[i] || '' : proofNumbers || '').trim().toUpperCase();
+    if ((proofType === 'mobile-vans' || proofType?.startsWith('auto-')) && req.files.some((_, i) => !/^[A-Z0-9 -]{4,20}$/.test(getProofNumber(i)))) {
+      return res.status(400).json({ success: false, message: 'Vehicle number is required for every Auto and Mobile Van proof photo' });
+    }
+    if (req.user.role === 'user' || req.user.role === 'executive') {
+      const validCoord = (v, min, max) => v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v)) && Number(v) >= min && Number(v) <= max;
+      const coordinateAt = (v, i) => Array.isArray(v) ? v[i] : v;
+      if (req.files.some((_, i) => !validCoord(coordinateAt(req.body.latitude, i), -90, 90) || !validCoord(coordinateAt(req.body.longitude, i), -180, 180))) {
+        return res.status(400).json({ success: false, message: 'GPS coordinates are required for worker proof uploads' });
+      }
+    }
+
     const resolvedItemId = targetIdx !== null && service.services?.[targetIdx] ? (service.services[targetIdx]._id || service.services[targetIdx].id || req.body.itemId || null) : (req.body.itemId || null);
     const resolvedServiceType = targetIdx !== null && service.services?.[targetIdx] ? (service.services[targetIdx].serviceType || req.body.serviceType || null) : (req.body.serviceType || null);
 
@@ -2256,7 +2275,7 @@ router.post('/:id/bulk-images', auth, upload.array('images', 2000), async (req, 
             itemId: resolvedItemId,
             serviceIndex: targetIdx,
             serviceType: resolvedServiceType,
-            autoNumber: (req.body.autoNumber || '').trim()
+            autoNumber: getProofNumber(originalIndex)
           };
 
           return { status: 'success', data: imageData };
@@ -2829,6 +2848,29 @@ router.post('/:id/ultra-bulk', auth, upload.array('images', 5000), async (req, r
       if (foundIdx !== -1) targetIdx = foundIdx;
     }
 
+    // Resolve the actual stored item, never trust a caller-supplied service type.
+    if (service.services?.length === 1 && targetIdx == null) targetIdx = 0;
+    if (service.services?.length && (!Number.isInteger(targetIdx) || !service.services[targetIdx])) {
+      return res.status(400).json({ success: false, message: 'Select a valid service item' });
+    }
+    const proofTarget = { item: service.services?.[targetIdx] || null, index: targetIdx };
+    if (!meterItemAuthorized(service, proofTarget, req.user)) {
+      return res.status(403).json({ success: false, message: 'Not authorized for this service item' });
+    }
+    const proofType = proofTarget.item?.serviceType || service.serviceType;
+    const proofNumbers = req.body.autoNumber || req.body.autoNumbers;
+    const getProofNumber = i => String(Array.isArray(proofNumbers) ? proofNumbers[i] || '' : proofNumbers || '').trim().toUpperCase();
+    if ((proofType === 'mobile-vans' || proofType?.startsWith('auto-')) && req.files.some((_, i) => !/^[A-Z0-9 -]{4,20}$/.test(getProofNumber(i)))) {
+      return res.status(400).json({ success: false, message: 'Vehicle number is required for every Auto and Mobile Van proof photo' });
+    }
+    if (req.user.role === 'user' || req.user.role === 'executive') {
+      const validCoord = (v, min, max) => v !== undefined && v !== null && v !== '' && Number.isFinite(Number(v)) && Number(v) >= min && Number(v) <= max;
+      const coordinateAt = (v, i) => Array.isArray(v) ? v[i] : v;
+      if (req.files.some((_, i) => !validCoord(coordinateAt(req.body.latitude, i), -90, 90) || !validCoord(coordinateAt(req.body.longitude, i), -180, 180))) {
+        return res.status(400).json({ success: false, message: 'GPS coordinates are required for worker proof uploads' });
+      }
+    }
+
     const resolvedItemId = targetIdx !== null && service.services?.[targetIdx] ? (service.services[targetIdx]._id || service.services[targetIdx].id || req.body.itemId || null) : (req.body.itemId || null);
     const resolvedServiceType = targetIdx !== null && service.services?.[targetIdx] ? (service.services[targetIdx].serviceType || req.body.serviceType || null) : (req.body.serviceType || null);
 
@@ -2876,7 +2918,8 @@ router.post('/:id/ultra-bulk', auth, upload.array('images', 5000), async (req, r
             locationAddress: req.body.simpleAddress || '',
             itemId: resolvedItemId,
             serviceIndex: targetIdx,
-            serviceType: resolvedServiceType
+            serviceType: resolvedServiceType,
+            autoNumber: getProofNumber(fileIndex)
           })
         );
       }
@@ -3022,6 +3065,7 @@ async function uploadSingleImage(file, serviceId, batchId, index, metadata) {
         itemId: metadata.itemId || null,
         serviceIndex: metadata.serviceIndex !== undefined ? metadata.serviceIndex : null,
         serviceType: metadata.serviceType || null,
+        autoNumber: metadata.autoNumber || '',
         locationAddress: metadata.locationAddress,
         location: {
           lat: metadata.latitude,
