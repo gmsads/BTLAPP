@@ -42,6 +42,11 @@ router.post('/register', async (req, res) => {
   try {
     const { username, contactNumber, password, email, role = 'user', businessName, ownerLevel } = req.body;
 
+    // Public signup must never grant a privileged administrative role.
+    if (!['user', 'client', 'owner'].includes(role)) {
+      return res.status(403).json({ success: false, message: 'Role not allowed for public registration' });
+    }
+
     // Validate required fields
     if (!username || !contactNumber || !password) {
       return res.status(400).json({ 
@@ -292,6 +297,9 @@ router.post('/login', async (req, res) => {
 
 router.get('/business-users', auth, async (req, res) => {
   try {
+    if (!['admin', 'owner'].includes(req.user.role)) {
+      return res.status(403).json({ success: false, message: 'Manager access required' });
+    }
     console.log('=== FETCHING BUSINESS USERS FOR DROPDOWN ===');
     
     // If the logged-in user is an owner, only return their created businesses (and their own business if applicable)
