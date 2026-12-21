@@ -4,7 +4,8 @@
   "private": true,
   "scripts": {
     "build": "npm ci --prefix btl-backend --omit=dev && npm ci --prefix btl-frontend --include=dev && npm run build --prefix btl-frontend",
-    "start": "node btl-backend/server.js"
+    "start": "node btl-backend/server.js",
+    "postinstall": "npm run build"
   },
   "engines": {
     "node": "22.x"
