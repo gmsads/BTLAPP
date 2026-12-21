@@ -57,3 +57,60 @@ jobs:
           console.log('npm audit exit status:', exitCode);
           if (report.metadata.vulnerabilities.critical || report.metadata.vulnerabilities.high) process.exit(1);
           NODE
+
+  safe-update-candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - directory: btl-backend
+            audit_flags: --omit=dev
+          - directory: btl-frontend
+            audit_flags: ''
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Generate compatible candidate lockfile (no force)
+        working-directory: ${{ matrix.directory }}
+        shell: bash
+        run: |
+          set +e
+          npm audit fix --package-lock-only --ignore-scripts ${{ matrix.audit_flags }}
+          status=$?
+          set -e
+          echo "Candidate audit fix exit status: $status"
+          git diff --stat -- package.json package-lock.json
+          echo 'Candidate audit summary:'
+          npm audit ${{ matrix.audit_flags }} --json > "$RUNNER_TEMP/btl-candidate.json" || true
+          node - "$RUNNER_TEMP/btl-candidate.json" <<'NODE'
+          const report = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8'));
+          if (report.error || !report.metadata?.vulnerabilities) process.exit(1);
+          console.log(JSON.stringify(report.metadata.vulnerabilities));
+          NODE
+      - name: Verify lockfile install without dependency scripts
+        working-directory: ${{ matrix.directory }}
+        run: npm ci --ignore-scripts
+      - name: Verify frontend build
+        if: matrix.directory == 'btl-frontend'
+        working-directory: btl-frontend
+        run: npm run build
+      - name: Verify backend source syntax
+        if: matrix.directory == 'btl-backend'
+        working-directory: btl-backend
+        run: |
+          node --check server.js
+          find routes models middleware utils -name '*.js' -exec node --check {} \;
+      - name: Save candidate manifests for review (no git push)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.directory }}-candidate-manifests
+          path: |
+            ${{ matrix.directory }}/package.json
+            ${{ matrix.directory }}/package-lock.json
+          retention-days: 2
