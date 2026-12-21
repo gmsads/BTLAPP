@@ -229,3 +229,133 @@ jobs:
             gzip -n -c "$RUNNER_TEMP/critical-manifests.json" | base64
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+  mongoose-migration-candidate:
+    if: contains(github.event.head_commit.message, 'mongoose migration')
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        mongoose: ['8.24.13', '9.13.6']
+    services:
+      mongo:
+        image: mongo:8.0
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.adminCommand({ping:1})'"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 8
+    env:
+      MONGODB_URI: mongodb://127.0.0.1:27017/btl_migration_ci
+      PORT: 5502
+      JWT_SECRET: isolated-ci-synthetic-test-only-not-an-app-secret
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Apply candidate callback-free model hooks (runner only)
+        working-directory: btl-backend
+        run: |
+          node - <<'NODE'
+          const fs = require('fs');
+          const assert = require('node:assert/strict');
+          function replace(file, old, replacement) {
+            let s = fs.readFileSync(file, 'utf8');
+            assert.equal(s.split(old).length, 2, 'Expected unique source match in ' + file);
+            fs.writeFileSync(file, s.replace(old, replacement));
+          }
+          replace('models/User.js', "userSchema.pre('save', async function(next) {\n  if (!this.isModified('password')) return next();\n  \n  try {\n    const salt = await bcrypt.genSalt(12);\n    this.password = await bcrypt.hash(this.password, salt);\n    next();\n  } catch (error) {\n    next(error);\n  }\n});", "userSchema.pre('save', async function() {\n  if (!this.isModified('password')) return;\n  const salt = await bcrypt.genSalt(12);\n  this.password = await bcrypt.hash(this.password, salt);\n});");
+          replace('models/Service.js', "serviceSchema.pre('save', function(next) {", "serviceSchema.pre('save', function() {");
+          replace('models/Service.js', "return next(new Error('End date must be after start date'));", "throw new Error('End date must be after start date');");
+          replace('models/Service.js', "return next(new Error('At least one service is required'));", "throw new Error('At least one service is required');");
+          replace('models/Service.js', "  next();\n});", "});");
+          replace('models/Worker.js', "workerSchema.pre('save', function(next) {\n  this.updatedAt = Date.now();\n  next();\n});", "workerSchema.pre('save', function() {\n  this.updatedAt = Date.now();\n});");
+          NODE
+          git diff --stat
+          git grep -l -E 'findOneAndRemove|rawResult|overwrite: *true|\.count\(|\.pre\(' -- '*.js' || true
+      - name: Install candidate Mongoose version
+        working-directory: btl-backend
+        run: |
+          npm install mongoose@${{ matrix.mongoose }} --save-exact --package-lock-only --ignore-scripts
+          npm ci --ignore-scripts
+          node --check server.js
+          find routes models middleware utils -name '*.js' -exec node --check {} \;
+      - name: Isolated MongoDB model and query integration tests
+        working-directory: btl-backend
+        run: |
+          node - <<'NODE'
+          const assert = require('node:assert/strict');
+          const mongoose = require('mongoose');
+          const User = require('./models/User');
+          const Worker = require('./models/Worker');
+          const Service = require('./models/Service');
+          const LocationLog = require('./models/LocationLog');
+          (async () => {
+            await mongoose.connect(process.env.MONGODB_URI);
+            assert.equal(mongoose.connection.name, 'btl_migration_ci');
+            const owner = await User.create({username:'CI_OWNER_ONLY',contactNumber:'0000000091',password:'CI-synthetic-pass',role:'owner',ownerLevel:'standard',subscriptionStatus:'active'});
+            assert.notEqual(owner.password, 'CI-synthetic-pass');
+            assert.equal(await owner.comparePassword('CI-synthetic-pass'), true);
+            const oldHash = owner.password; owner.isActive = true; await owner.save(); assert.equal(owner.password, oldHash);
+            const employee = await User.create({username:'CI_WORKER_ONLY',contactNumber:'0000000092',password:'CI-synthetic-pass',createdBy:owner._id});
+            const client = await User.create({username:'CI_CLIENT_ONLY',contactNumber:'0000000093',password:'CI-synthetic-pass',role:'client',businessName:'CI ONLY',createdBy:owner._id});
+            const worker = await Worker.create({workerName:'CI WORKER',contactNumber:'0000000092',aadharNumber:'SYNTHETIC-CI-ONLY',address:'CI ONLY',serviceType:'pole-boards'});
+            assert(worker.updatedAt);
+            const service = await Service.create({businessName:'CI ONLY',ownerName:'CI OWNER',contactNumber:'0000000091',createdBy:owner._id,clientId:client._id,assignedTo:employee._id,startDate:new Date('2026-01-01'),services:[{serviceType:'pole-boards',quantity:3,location:{type:'manual',address:'CI ONLY'},assignedTo:employee._id}]});
+            assert.equal(service.totalQuantity,3);
+            service.services[0].quantity=4; await service.save(); assert.equal(service.totalQuantity,4);
+            const result=await Service.findOne({_id:service._id,createdBy:owner._id}).populate('clientId'); assert.equal(result.clientId.username,'CI_CLIENT_ONLY');
+            await Service.findOneAndUpdate({_id:service._id},{description:'Updated in CI'},{new:true});
+            assert.equal((await Service.findById(service._id)).description,'Updated in CI');
+            service.endDate=new Date('2025-01-01'); await assert.rejects(service.save(), /End date must be after start date/);
+            const location=await LocationLog.create({user:employee._id,coordinates:{lat:0,lng:0},locationName:'CI synthetic location'});
+            assert.equal((await LocationLog.findById(location._id)).locationName,'CI synthetic location');
+            console.log('Model integration checks passed, Mongoose',mongoose.version);
+          })().catch(e=>{console.error(e.message);process.exitCode=1}).finally(()=>mongoose.disconnect());
+          NODE
+      - name: Isolated backend API readiness and login
+        working-directory: btl-backend
+        run: |
+          node server.js > "$RUNNER_TEMP/ci-server.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          ready=0
+          for n in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:5502/api/health >/dev/null; then ready=1; break; fi
+            sleep 1
+          done
+          if [ "$ready" -ne 1 ]; then tail -n 30 "$RUNNER_TEMP/ci-server.log"; exit 1; fi
+          node - <<'NODE'
+          const assert = require('node:assert/strict');
+          (async () => {
+            const response = await fetch('http://127.0.0.1:5502/api/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({contactNumber:'0000000091',password:'CI-synthetic-pass'})});
+            const login=await response.json(); assert(response.ok); assert.equal(login.user.role,'owner'); assert(login.token);
+            const pub=await fetch('http://127.0.0.1:5502/api/services/public-locations'); assert(pub.ok); assert.deepEqual((await pub.json()).locations,[]);
+            console.log('Isolated API readiness, login and public privacy passed');
+          })().catch(error=>{console.error(error.message);process.exitCode=1});
+          NODE
+      - name: Audit and export verified migration candidate (no git push)
+        working-directory: btl-backend
+        run: |
+          npm audit --omit=dev --json > "$RUNNER_TEMP/mongoose-audit.json" || true
+          node - "$RUNNER_TEMP/mongoose-audit.json" "$RUNNER_TEMP/mongoose-files.json" <<'NODE'
+          const fs=require('fs'); const report=JSON.parse(fs.readFileSync(process.argv[2]));
+          if(report.error || !report.metadata?.vulnerabilities) process.exit(1);
+          console.log('Mongoose candidate audit:',JSON.stringify(report.metadata.vulnerabilities));
+          for (const [name,v] of Object.entries(report.vulnerabilities||{})) if(v.severity==='critical') console.log('Critical remaining:',name);
+          const files={}; for (const file of ['package.json','package-lock.json','models/User.js','models/Worker.js','models/Service.js']) files[file]=fs.readFileSync(file,'utf8');
+          for(const entry of Object.values(JSON.parse(files['package-lock.json']).packages||{})) if(entry.resolved&&entry.resolved.startsWith('http')){const u=new URL(entry.resolved);if(u.username||u.password||u.search||u.hash||u.hostname!=='registry.npmjs.org') throw Error('Unexpected registry');}
+          fs.writeFileSync(process.argv[3],JSON.stringify(files));
+          NODE
+          {
+            echo '### Verified Mongoose migration export'
+            sha256sum "$RUNNER_TEMP/mongoose-files.json"
+            echo '```text'
+            gzip -n -c "$RUNNER_TEMP/mongoose-files.json" | base64
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
