@@ -163,9 +163,10 @@ app.get('/api/geocode/search', async (req, res) => {
     });
   }
 });
-// Default route
-app.get('/', (req, res) => {
-  res.json({ message: 'MERN Login API is running!' });
+// Backend readiness endpoint (no credentials or internal details).
+app.get('/api/health', (req, res) => {
+  const ready = mongoose.connection.readyState === 1;
+  res.status(ready ? 200 : 503).json({ status: ready ? 'ok' : 'not_ready' });
 });
 
 // Privacy Policy & Account Deletion route for Google Play Store verification
@@ -177,6 +178,19 @@ app.get(['/privacy-policy', '/api/privacy-policy', '/delete-account'], (req, res
     }
   });
 });
+
+// Serve the Vite production build when deployed from the repository root.
+const frontendDist = path.join(__dirname, '../btl-frontend/dist');
+const frontendIndex = path.join(frontendDist, 'index.html');
+if (require('fs').existsSync(frontendIndex)) {
+  app.use(express.static(frontendDist));
+  app.get('*', (req, res, next) => {
+    if (req.path === '/api' || req.path.startsWith('/api/') || path.extname(req.path) || !req.accepts('html')) return next();
+    res.sendFile(frontendIndex);
+  });
+} else {
+  app.get('/', (req, res) => res.json({ message: 'MERN Login API is running!' }));
+}
 
 // 404 handler
 app.use('*', (req, res) => {
