@@ -27,305 +27,32 @@ const HomePage = ({ onLogin }) => {
   const featuresRef = useRef(null);
   const mapRef = useRef(null);
   const mapInstanceRef = useRef(null);
-  const markersRef = useRef([]);
-  const [locations, setLocations] = useState([]);
   const [mapLoading, setMapLoading] = useState(true);
 
-  // Fetch active service locations from backend on mount
+  // General geographic context only. Never fetch or geocode private campaign records on the public homepage.
   useEffect(() => {
-    const fetchLocations = async () => {
-      try {
-        console.log('📡 Fetching public locations...');
-        const response = await axios.get('/services/public-locations');
-        console.log('📍 Full API Response:', response.data);
-        
-        if (response.data.success) {
-          const locationData = response.data.locations || [];
-          console.log(`✅ Found ${locationData.length} locations`);
-          
-          // Log each location with its details
-          locationData.forEach((loc, index) => {
-            console.log(`📍 Location ${index + 1}:`, {
-              businessName: loc.businessName,
-              serviceType: loc.serviceType,
-              address: loc.address,
-              quantity: loc.quantity,
-              status: loc.status,
-              hasCoords: !!loc.coordinates
-            });
-          });
-          
-          setLocations(locationData);
-        } else {
-          console.warn('⚠️ No locations found:', response.data.message);
-        }
-      } catch (err) {
-        console.error('❌ Error fetching public locations:', err.message);
-        console.error('Full error:', err);
-      }
-    };
-    fetchLocations();
-  }, []);
-
-  // Cleanup map instance on unmount
-  useEffect(() => {
+    if (!mapRef.current || mapInstanceRef.current) return;
+    const referenceCenter = [17.385, 78.4867]; // Hyderabad city reference, not a campaign location
+    const map = L.map(mapRef.current, {
+      zoomControl: true,
+      scrollWheelZoom: false,
+      center: referenceCenter,
+      zoom: 10
+    });
+    mapInstanceRef.current = map;
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+    }).addTo(map);
+    L.marker(referenceCenter, { icon: L.divIcon({
+      html: '<div style="background:#0151ba;color:white;border:2px solid #f2c43b;border-radius:50%;width:30px;height:30px;display:flex;align-items:center;justify-content:center;font-size:16px;">📍</div>',
+      className: 'custom-leaflet-icon', iconSize: [30, 30], iconAnchor: [15, 15]
+    }) }).addTo(map).bindPopup('<b>Hyderabad</b><br/>General geographic reference only.');
+    setMapLoading(false);
     return () => {
-      if (mapInstanceRef.current) {
-        mapInstanceRef.current.remove();
-        mapInstanceRef.current = null;
-      }
+      map.remove();
+      mapInstanceRef.current = null;
     };
   }, []);
-
-  // Initialize map and handle geocoding & markers
-  useEffect(() => {
-    if (!mapRef.current) {
-      console.log('⏳ Map container not ready yet');
-      return;
-    }
-
-    console.log('🗺️ Initializing map...');
-    console.log('📍 Locations to display:', locations.length);
-    
-    // Initialize map if not already done
-    if (!mapInstanceRef.current) {
-      mapInstanceRef.current = L.map(mapRef.current, {
-        zoomControl: true,
-        scrollWheelZoom: true,
-        center: [17.412153, 78.267959],
-        zoom: 11
-      });
-
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-      }).addTo(mapInstanceRef.current);
-      
-      console.log('✅ Map initialized');
-      setMapLoading(false);
-    }
-
-    const map = mapInstanceRef.current;
-    
-    // Clear existing markers
-    markersRef.current.forEach(marker => {
-      if (marker && map) {
-        map.removeLayer(marker);
-      }
-    });
-    markersRef.current = [];
-
-    if (!locations || locations.length === 0) {
-      console.log('ℹ️ No locations to display on map');
-      const defaultIcon = L.divIcon({
-        html: `<div style="background-color: #0151ba; color: white; border: 2px solid #f2c43b; border-radius: 50%; width: 30px; height: 30px; display: flex; align-items: center; justify-content: center; font-size: 16px; box-shadow: 0 4px 10px rgba(0,0,0,0.3);">
-          📍
-        </div>`,
-        className: 'custom-leaflet-icon',
-        iconSize: [30, 30],
-        iconAnchor: [15, 15]
-      });
-      
-      const marker = L.marker([17.412153, 78.267959], { icon: defaultIcon })
-        .addTo(map)
-        .bindPopup('<div style="font-family: Inter, sans-serif; padding: 10px;"><b>📍 Hyderabad</b><br/>No service locations available yet.</div>');
-      
-      markersRef.current.push(marker);
-      return;
-    }
-
-    console.log(`📍 Adding ${locations.length} locations to map...`);
-
-    const serviceEmojis = {
-      'mobile-vans': '🚐',
-      'look-walkers': '🚶',
-      'try-cycle': '🚲',
-      'auto-booming': '🛺',
-      'auto-stickers': '🏷️',
-      'auto-tops': '🎪',
-      'rounds': '🔄',
-      'digital-wall-poster': '🖥️',
-      'pole-boards': '💈',
-      'no-parking-boards': '🚫',
-      'other': '📍'
-    };
-
-    const serviceDisplayNames = {
-      'mobile-vans': '🚐 Mobile Van',
-      'look-walkers': '🚶 Look Walker',
-      'try-cycle': '🚲 Try-Cycle',
-      'auto-booming': '🛺 Auto Booming',
-      'auto-stickers': '🏷️ Auto Stickers',
-      'auto-tops': '🎪 Auto Tops',
-      'rounds': '🔄 Rounds',
-      'digital-wall-poster': '🖥️ Digital Wall Poster',
-      'pole-boards': '💈 Pole Board',
-      'no-parking-boards': '🚫 No Parking Board',
-      'other': '📍 Other Service'
-    };
-
-    // Group locations by normalized address text
-    const groupedLocations = Object.create(null);
-    locations.forEach((loc, idx) => {
-      if (!loc.address) {
-        console.warn(`⚠️ Location ${idx} has no address:`, loc);
-        return;
-      }
-      const addressKey = loc.address.toLowerCase().trim();
-      if (!groupedLocations[addressKey]) {
-        groupedLocations[addressKey] = {
-          address: loc.address,
-          coordinates: loc.coordinates,
-          services: []
-        };
-      }
-      groupedLocations[addressKey].services.push(loc);
-    });
-
-    const uniqueAddressGroups = Object.values(groupedLocations);
-    console.log(`📊 Grouped into ${uniqueAddressGroups.length} unique locations`);
-
-    // Escape text values before passing them to Leaflet's HTML popup renderer.
-    const safePopupText = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
-    const addMarkerToMap = (group, lat, lng) => {
-      const firstService = group.services[0];
-      const emoji = serviceEmojis[firstService?.serviceType] || '📍';
-
-      const customIcon = L.divIcon({
-        html: `<div style="background-color: #0151ba; color: white; border: 2px solid #f2c43b; border-radius: 50%; width: 34px; height: 34px; display: flex; align-items: center; justify-content: center; font-size: 18px; box-shadow: 0 4px 10px rgba(0,0,0,0.3);">
-          ${emoji}
-          ${group.services.length > 1 ? `<span style="position: absolute; top: -5px; right: -5px; background: #ef4444; color: white; border-radius: 50%; width: 16px; height: 16px; font-size: 10px; display: flex; align-items: center; justify-content: center; border: 1px solid white; font-weight: bold;">${group.services.length}</span>` : ''}
-        </div>`,
-        className: 'custom-leaflet-icon',
-        iconSize: [34, 34],
-        iconAnchor: [17, 17]
-      });
-
-      const marker = L.marker([lat, lng], { icon: customIcon }).addTo(map);
-      markersRef.current.push(marker);
-      
-      // Build popup content - SIMPLIFIED VERSION
-      let popupHtml = `
-        <div style="font-family: Arial, sans-serif; padding: 8px; min-width: 220px; max-width: 320px;">
-          <div style="font-size: 14px; font-weight: bold; color: #0151ba; border-bottom: 2px solid #0151ba; padding-bottom: 6px; margin-bottom: 8px;">
-            📍 ${safePopupText(group.address)}
-            <span style="background: #0151ba; color: white; padding: 0 8px; border-radius: 12px; font-size: 10px; margin-left: 6px;">
-              ${group.services.length}
-            </span>
-          </div>
-      `;
-
-      group.services.forEach((item) => {
-        const serviceType = item.serviceType || 'other';
-        const displayName = serviceDisplayNames[serviceType] || serviceType;
-        const quantity = item.quantity || 0;
-        const businessName = item.businessName || 'Unknown';
-        const status = item.status || 'pending';
-        const statusColor = status === 'completed' ? '#10b981' : 
-                           status === 'active' ? '#f59e0b' : '#6b7280';
-
-        popupHtml += `
-          <div style="background: #f3f4f6; border-radius: 6px; padding: 6px 8px; margin-bottom: 4px; border-left: 3px solid #0151ba;">
-            <div style="display: flex; justify-content: space-between; align-items: center;">
-              <span style="font-weight: bold; font-size: 12px; color: #0151ba;">${safePopupText(displayName)}</span>
-              <span style="background: #e6f7ff; color: #0151ba; padding: 0 8px; border-radius: 10px; font-size: 10px; font-weight: bold;">Qty: ${safePopupText(quantity)}</span>
-            </div>
-            <div style="font-size: 11px; color: #333; margin-top: 2px;">Client: ${safePopupText(businessName)}</div>
-            <div style="font-size: 10px; color: #666; margin-top: 2px;">
-              Status: <span style="background: ${statusColor}; color: white; padding: 0 6px; border-radius: 8px; font-size: 9px; font-weight: bold;">${safePopupText(String(status).toUpperCase())}</span>
-            </div>
-          </div>
-        `;
-      });
-
-      popupHtml += `</div>`;
-
-      // Bind popup with the HTML
-      marker.bindPopup(popupHtml, {
-        maxWidth: 350,
-        minWidth: 240
-      });
-      
-      console.log(`✅ Added marker for: ${group.address} with ${group.services.length} services`);
-    };
-
-    const geocodeAndAddMarker = async (group) => {
-      try {
-        let lat = null;
-        let lng = null;
-
-        // First check if any service in the group has saved coordinates
-        const coordItem = group.services.find(s => s.coordinates && s.coordinates.lat && s.coordinates.lng);
-        if (coordItem && coordItem.coordinates) {
-          lat = coordItem.coordinates.lat;
-          lng = coordItem.coordinates.lng;
-          console.log(`📍 Using saved coordinates for: ${group.address}`);
-        } else {
-        const tryGeocode = async (addressStr) => {
-  if (!addressStr || addressStr.trim().length < 3) return null;
-  try {
-    const response = await axios.get('/geocode/search', {
-      params: { q: addressStr }
-    });
-    
-    if (response.data.success && response.data.data && response.data.data.length > 0) {
-      const data = response.data.data[0];
-      return { lat: parseFloat(data.lat), lng: parseFloat(data.lon) };
-    }
-  } catch (e) {
-    console.warn(`Failed geocoding: ${addressStr}`, e);
-  }
-  return null;
-};
-
-          let result = await tryGeocode(group.address);
-          
-          if (!result && group.address && group.address.includes(',')) {
-            const segments = group.address.split(',').map(s => s.trim()).filter(Boolean);
-            for (const segment of segments) {
-              result = await tryGeocode(segment);
-              if (result) break;
-            }
-          }
-
-          if (!result && group.address) {
-            const firstWord = group.address.trim().split(/[\s,]+/)[0];
-            if (firstWord && firstWord.length > 2) {
-              result = await tryGeocode(firstWord);
-            }
-          }
-
-          if (result) {
-            lat = result.lat;
-            lng = result.lng;
-          }
-        }
-
-        if (lat !== null && lng !== null) {
-          addMarkerToMap(group, lat, lng);
-        } else {
-          console.warn(`⚠️ Could not geocode: ${group.address}`);
-        }
-      } catch (err) {
-        console.warn('Geocoding error:', err);
-      }
-    };
-
-    const addMarkersWithDelay = async () => {
-      let markersAdded = 0;
-      
-      for (let i = 0; i < uniqueAddressGroups.length; i++) {
-        const group = uniqueAddressGroups[i];
-        await geocodeAndAddMarker(group);
-        markersAdded++;
-        await new Promise(resolve => setTimeout(resolve, 300));
-      }
-      
-      console.log(`✅ Added ${markersAdded} markers to map`);
-    };
-
-    addMarkersWithDelay();
-
-  }, [locations]);
 
   // Check mobile screen on mount and resize
   useEffect(() => {
@@ -1076,7 +803,7 @@ const HomePage = ({ onLogin }) => {
             marginBottom: '15px',
             letterSpacing: '-0.5px'
           }}>
-            Our Service Coverage & Location
+            General Service Coverage
           </h2>
           <p style={{
             fontSize: isMobile ? '15px' : '18px',
@@ -1085,12 +812,10 @@ const HomePage = ({ onLogin }) => {
             margin: '0 auto 40px auto',
             lineHeight: '1.6'
           }}>
-            We operate across major advertising and commercial centers, delivering on-ground BTL marketing execution with live verified tracking.
-            {locations.length > 0 && (
-              <span style={{ display: 'block', marginTop: '10px', color: colors.primary, fontWeight: '600' }}>
-                📍 {locations.length} active service locations found
-              </span>
-            )}
+            Explore the general service area. Sign in to access your authorized campaign locations, proof and live tracking.
+            <span style={{ display: 'block', marginTop: '10px', color: colors.primary, fontWeight: '600' }}>
+              Hyderabad area · general geographic reference
+            </span>
           </p>
           
           <div style={{
