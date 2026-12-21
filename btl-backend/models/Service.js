@@ -252,6 +252,10 @@ const serviceSchema = new mongoose.Schema({
   
  // METER READINGS - With start and end images
 meterReadings: [{
+  // Scope each new reading to its campaign item and vehicle. Legacy rows remain readable.
+  itemId: mongoose.Schema.Types.ObjectId,
+  serviceIndex: Number,
+  vehicleNumber: { type: String, trim: true, uppercase: true },
   date: {
     type: Date,
     required: true,
