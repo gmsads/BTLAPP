@@ -2,8 +2,17 @@ import React, { useState, useEffect } from 'react';
 import axios from '../utils/api';
 import ImageUpload from './ImageUpload';
 
+// Never show ambiguous parent-level legacy readings under a multi-item campaign.
+const scopedReadings = (readings, item) => (readings || []).filter(r => {
+  if (!item?.isMultiService) return !r.itemId && r.serviceIndex == null;
+  if (r.itemId) return String(r.itemId) === String(item._id);
+  if (r.serviceIndex != null) return Number(r.serviceIndex) === Number(item.serviceIndex);
+  return item.services?.length === 1;
+});
+
 const ServiceDetails = ({ service, onBack, onUpdate, userRole = 'worker', currentUser }) => {
-  const [currentService, setCurrentService] = useState(service);
+  const [currentService, setCurrentService] = useState(() => ({ ...service, meterReadings: scopedReadings(service.meterReadings, service) }));
+  const needsVehicle = service?.serviceType === 'mobile-vans' || service?.serviceType?.startsWith('auto-');
   const [activeSection, setActiveSection] = useState('images');
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
@@ -12,7 +21,8 @@ const ServiceDetails = ({ service, onBack, onUpdate, userRole = 'worker', curren
   const [meterReadings, setMeterReadings] = useState([]);
   const [newReading, setNewReading] = useState({
     startReading: '',
-    endReading: ''
+    endReading: '',
+    vehicleNumber: ''
   });
   const [startReadingImage, setStartReadingImage] = useState(null);
   const [endReadingImage, setEndReadingImage] = useState(null);
@@ -91,6 +101,10 @@ const ServiceDetails = ({ service, onBack, onUpdate, userRole = 'worker', curren
 
   // ===== handleAddReading =====
   const handleAddReading = async () => {
+    if (needsVehicle && !/^[A-Z0-9 -]{4,20}$/.test(String(newReading.vehicleNumber || '').trim().toUpperCase())) {
+      setMessage('Vehicle number is required for Auto and Mobile Van readings');
+      return;
+    }
     // Validate readings
     if (!newReading.startReading || !newReading.endReading) {
       setMessage('Please fill both start and end readings');
@@ -116,6 +130,11 @@ const ServiceDetails = ({ service, onBack, onUpdate, userRole = 'worker', curren
       const formData = new FormData();
       formData.append('startReading', newReading.startReading);
       formData.append('endReading', newReading.endReading);
+      if (needsVehicle) formData.append('vehicleNumber', newReading.vehicleNumber.trim().toUpperCase());
+      if (service.isMultiService) {
+        formData.append('serviceIndex', String(service.serviceIndex));
+        if (service._id && !String(service._id).includes('-')) formData.append('itemId', service._id);
+      }
       
       if (startReadingImage) {
         formData.append('startImage', startReadingImage);
@@ -137,17 +156,15 @@ const ServiceDetails = ({ service, onBack, onUpdate, userRole = 'worker', curren
       console.log('✅ Response:', response.data);
 
       if (response.data.success) {
-        setMeterReadings(response.data.service.meterReadings || []);
+        setMeterReadings(scopedReadings(response.data.service.meterReadings, service));
         setCurrentService(prev => ({
           ...prev,
-          ...response.data.service,
-          _originalId: prev?._originalId || response.data.service._id,
-          serviceIndex: prev?.serviceIndex,
-          isMultiService: prev?.isMultiService
+          meterReadings: scopedReadings(response.data.service.meterReadings, service)
         }));
         setNewReading({
           startReading: '',
-          endReading: ''
+          endReading: '',
+          vehicleNumber: ''
         });
         setStartReadingImage(null);
         setEndReadingImage(null);
@@ -209,16 +226,13 @@ const ServiceDetails = ({ service, onBack, onUpdate, userRole = 'worker', curren
       
       console.log('🗑️ Deleting meter reading from service:', serviceId, 'Reading ID:', readingId);
       
-      const response = await axios.delete(`/services/${serviceId}/meter-readings/${readingId}`);
+      const response = await axios.delete(`/services/${serviceId}/meter-readings/${readingId}`, { params: service.isMultiService ? { serviceIndex: service.serviceIndex } : {} });
 
       if (response.data.success) {
-        setMeterReadings(response.data.service.meterReadings || []);
+        setMeterReadings(scopedReadings(response.data.service.meterReadings, service));
         setCurrentService(prev => ({
           ...prev,
-          ...response.data.service,
-          _originalId: prev?._originalId || response.data.service._id,
-          serviceIndex: prev?.serviceIndex,
-          isMultiService: prev?.isMultiService
+          meterReadings: scopedReadings(response.data.service.meterReadings, service)
         }));
         setMessage('✅ Meter reading deleted successfully!');
         setTimeout(() => setMessage(''), 3000);
@@ -254,7 +268,8 @@ const ServiceDetails = ({ service, onBack, onUpdate, userRole = 'worker', curren
     const reading = meterReadings[index];
     setNewReading({
       startReading: reading.startReading.toString(),
-      endReading: reading.endReading.toString()
+      endReading: reading.endReading.toString(),
+      vehicleNumber: reading.vehicleNumber || ''
     });
     setShowAddReading(true);
   };
@@ -816,6 +831,10 @@ const ServiceDetails = ({ service, onBack, onUpdate, userRole = 'worker', curren
             </div>
           </div>
           
+          {needsVehicle && <div style={{ marginBottom: '12px' }}>
+            <label style={{ display: 'block', marginBottom: '6px', fontWeight: '600', color: colors.primary }}>Vehicle Number *</label>
+            <input type="text" aria-label="Vehicle Number" required maxLength={20} value={newReading.vehicleNumber || ''} onChange={e => setNewReading(prev => ({ ...prev, vehicleNumber: e.target.value.toUpperCase() }))} style={inputStyle} placeholder="Vehicle registration number" />
+          </div>}
           {/* Start Reading Photo - OPTIONAL */}
           <div style={{ marginBottom: '12px' }}>
             <label style={{ display: 'block', marginBottom: '6px', fontWeight: '600', color: colors.primary }}>
@@ -905,6 +924,7 @@ const ServiceDetails = ({ service, onBack, onUpdate, userRole = 'worker', curren
             <tr>
               <th style={thStyle}>Day</th>
               <th style={thStyle}>Date</th>
+              <th style={thStyle}>Vehicle Number</th>
               <th style={thStyle}>Start (km)</th>
               <th style={thStyle}>End (km)</th>
               <th style={thStyle}>Distance</th>
@@ -923,6 +943,7 @@ const ServiceDetails = ({ service, onBack, onUpdate, userRole = 'worker', curren
                   <td style={tdStyle}>
                     {new Date(reading.date).toLocaleDateString()}
                   </td>
+                  <td style={tdStyle}>{reading.vehicleNumber || '—'}</td>
                   <td style={tdStyle}>
                     <span style={{ fontWeight: '600' }}>{reading.startReading.toFixed(2)}</span>
                   </td>
@@ -1007,7 +1028,7 @@ const ServiceDetails = ({ service, onBack, onUpdate, userRole = 'worker', curren
               ))
             ) : (
               <tr>
-                <td colSpan="8" style={{ 
+                <td colSpan="9" style={{ 
                   textAlign: 'center', 
                   padding: '30px', 
                   color: colors.textLight 
