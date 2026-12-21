@@ -421,6 +421,15 @@ jobs:
           status=$?
           set -e
           echo "Compatible audit fix exit status: $status"
+      - name: Test patched transitive image-size only in candidate
+        working-directory: ${{ matrix.directory }}
+        shell: bash
+        run: |
+          patched=$(npm view image-size version)
+          [[ "$patched" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          npm pkg set "overrides.pptxgenjs.image-size=$patched"
+          npm install --package-lock-only --ignore-scripts
+          npm ls image-size --package-lock-only
       - name: Clean install and report library smoke tests
         working-directory: ${{ matrix.directory }}
         run: |
@@ -437,6 +446,7 @@ jobs:
             if(deps.pptxgenjs){
               const PptxGenJS=require('pptxgenjs');const p=new PptxGenJS();const slide=p.addSlide();slide.addText('STAGING UAT ONLY',{x:1,y:1,w:4,h:1});
               slide.addImage({data:'image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j2oQAAAAASUVORK5CYII=',x:1,y:2,w:1,h:1});
+              slide.addImage({data:'image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j2oQAAAAASUVORK5CYII=',...p.imageSizingContain('image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j2oQAAAAASUVORK5CYII=',1,3,2,2)});
               const b=await p.write({outputType:'nodebuffer'}); assert.equal(Buffer.from(b).subarray(0,2).toString(),'PK'); console.log('PPTX text and image export passed');
             }
             if(deps.exceljs){
