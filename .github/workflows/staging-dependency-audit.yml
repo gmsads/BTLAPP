@@ -413,6 +413,14 @@ jobs:
         if: matrix.directory == 'btl-frontend'
         working-directory: btl-frontend
         run: npm install --save-dev --save-exact vite-plugin-pwa@1.1.0 --package-lock-only --ignore-scripts
+      - name: Apply compatible remaining transitive fixes without force
+        working-directory: ${{ matrix.directory }}
+        run: |
+          set +e
+          npm audit fix --package-lock-only --ignore-scripts ${{ matrix.flags }}
+          status=$?
+          set -e
+          echo "Compatible audit fix exit status: $status"
       - name: Clean install and report library smoke tests
         working-directory: ${{ matrix.directory }}
         run: |
