@@ -164,7 +164,7 @@ const HomePage = ({ onLogin }) => {
     };
 
     // Group locations by normalized address text
-    const groupedLocations = {};
+    const groupedLocations = Object.create(null);
     locations.forEach((loc, idx) => {
       if (!loc.address) {
         console.warn(`⚠️ Location ${idx} has no address:`, loc);
@@ -184,6 +184,8 @@ const HomePage = ({ onLogin }) => {
     const uniqueAddressGroups = Object.values(groupedLocations);
     console.log(`📊 Grouped into ${uniqueAddressGroups.length} unique locations`);
 
+    // Escape text values before passing them to Leaflet's HTML popup renderer.
+    const safePopupText = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
     const addMarkerToMap = (group, lat, lng) => {
       const firstService = group.services[0];
       const emoji = serviceEmojis[firstService?.serviceType] || '📍';
@@ -205,7 +207,7 @@ const HomePage = ({ onLogin }) => {
       let popupHtml = `
         <div style="font-family: Arial, sans-serif; padding: 8px; min-width: 220px; max-width: 320px;">
           <div style="font-size: 14px; font-weight: bold; color: #0151ba; border-bottom: 2px solid #0151ba; padding-bottom: 6px; margin-bottom: 8px;">
-            📍 ${group.address}
+            📍 ${safePopupText(group.address)}
             <span style="background: #0151ba; color: white; padding: 0 8px; border-radius: 12px; font-size: 10px; margin-left: 6px;">
               ${group.services.length}
             </span>
@@ -224,12 +226,12 @@ const HomePage = ({ onLogin }) => {
         popupHtml += `
           <div style="background: #f3f4f6; border-radius: 6px; padding: 6px 8px; margin-bottom: 4px; border-left: 3px solid #0151ba;">
             <div style="display: flex; justify-content: space-between; align-items: center;">
-              <span style="font-weight: bold; font-size: 12px; color: #0151ba;">${displayName}</span>
-              <span style="background: #e6f7ff; color: #0151ba; padding: 0 8px; border-radius: 10px; font-size: 10px; font-weight: bold;">Qty: ${quantity}</span>
+              <span style="font-weight: bold; font-size: 12px; color: #0151ba;">${safePopupText(displayName)}</span>
+              <span style="background: #e6f7ff; color: #0151ba; padding: 0 8px; border-radius: 10px; font-size: 10px; font-weight: bold;">Qty: ${safePopupText(quantity)}</span>
             </div>
-            <div style="font-size: 11px; color: #333; margin-top: 2px;">Client: ${businessName}</div>
+            <div style="font-size: 11px; color: #333; margin-top: 2px;">Client: ${safePopupText(businessName)}</div>
             <div style="font-size: 10px; color: #666; margin-top: 2px;">
-              Status: <span style="background: ${statusColor}; color: white; padding: 0 6px; border-radius: 8px; font-size: 9px; font-weight: bold;">${status.toUpperCase()}</span>
+              Status: <span style="background: ${statusColor}; color: white; padding: 0 6px; border-radius: 8px; font-size: 9px; font-weight: bold;">${safePopupText(String(status).toUpperCase())}</span>
             </div>
           </div>
         `;
