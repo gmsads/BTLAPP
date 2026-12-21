@@ -2402,7 +2402,7 @@ router.post('/:id/bulk-images', auth, upload.array('images', 2000), async (req, 
 
     // 16. Send immediate response
     res.json({
-      success: true,
+      success: finalUploadedImages.length > 0,
       message: responseMessage,
       images: finalUploadedImages,
       statistics: {
@@ -2418,7 +2418,7 @@ router.post('/:id/bulk-images', auth, upload.array('images', 2000), async (req, 
       },
       issues: {
         duplicates: duplicateImages.slice(0, 100),
-        failed: failedImages.slice(0, 100)
+        failed: failedImages.slice(0, 100).map(({ filename, index }) => ({ filename, index, reason: 'Upload failed; review server logs' }))
       },
       service: {
         _id: service._id,
