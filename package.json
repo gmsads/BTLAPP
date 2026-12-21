@@ -1,0 +1,12 @@
+{
+  "name": "btl-manager-staging",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "npm ci --prefix btl-backend --omit=dev && npm ci --prefix btl-frontend --include=dev && npm run build --prefix btl-frontend",
+    "start": "node btl-backend/server.js"
+  },
+  "engines": {
+    "node": "22.x"
+  }
+}
