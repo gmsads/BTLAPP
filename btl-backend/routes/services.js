@@ -136,6 +136,36 @@ const scopedImages = (service, user) => {
   return [...(data.images || []), ...(data.services || []).flatMap(item => item.images || [])];
 };
 
+// Persist photo-only completion using the same quantity/campaign-day rules as the dashboards.
+const PHOTO_ONLY_TYPES = new Set(['no-parking-boards', 'pole-boards', 'digital-wall-poster']);
+const indiaDay = value => {
+  const ms = value == null ? NaN : new Date(value).getTime();
+  return Number.isFinite(ms) ? Math.floor((ms + 330 * 60000) / 86400000) : NaN;
+};
+const syncPhotoOnlyStatus = (service, index) => {
+  const items = service.services || [];
+  const item = index != null ? items[index] : items.length === 1 ? items[0] : null;
+  if (!item || !PHOTO_ONLY_TYPES.has(item.serviceType)) return false;
+  const targetIndex = items.indexOf(item);
+  const candidates = [...(item.images || []), ...(service.images || []).filter(img => img.itemId ? sameId(img.itemId, item._id) : img.serviceIndex != null ? Number(img.serviceIndex) === targetIndex : items.length === 1)];
+  const images = candidates.filter((img, i, arr) => img.url && arr.findIndex(other => other.url === img.url || (img.public_id && other.public_id === img.public_id)) === i);
+  const start = indiaDay(service.startDate);
+  const end = indiaDay(service.endDate || service.deliveryDate);
+  let completed;
+  if (Number.isFinite(start) && Number.isFinite(end) && end >= start) {
+    const totalDays = Math.max(1, end - start);
+    const shown = new Set(images.map(img => indiaDay(img.takenAt || img.uploadedAt || img.createdAt) - start + 1).filter(day => day >= 1 && day <= totalDays));
+    completed = shown.size >= totalDays;
+  } else {
+    completed = Number(item.quantity) > 0 && images.length >= Number(item.quantity);
+  }
+  item.status = completed ? 'completed' : images.length ? 'in-progress' : 'pending';
+  service.status = items.every(s => s.status === 'completed') ? 'completed' : items.some(s => s.status !== 'pending') ? 'active' : 'pending';
+  if (service.status === 'completed') service.completionDate = service.completionDate || new Date();
+  else service.completionDate = undefined;
+  return true;
+};
+
 // Create new service - WITH LOCATION PER SERVICE
 router.post('/', auth, async (req, res) => {
   try {
@@ -1510,6 +1540,7 @@ router.post('/:id/images', auth, upload.array('images', 10), async (req, res) =>
       if (!service.services[targetIdx].images) service.services[targetIdx].images = [];
       service.services[targetIdx].images.push(...uploadedImages);
     }
+    syncPhotoOnlyStatus(service, targetIdx);
     await service.save();
 
     // Update worker's live location and history log from photo capture if GPS coordinates are provided
@@ -2361,6 +2392,8 @@ router.post('/:id/bulk-images', auth, upload.array('images', 2000), async (req, 
         updateQuery.$push[`services.${targetIdx}.images`] = { $each: finalUploadedImages };
       }
       await Service.updateOne({ _id: service._id }, updateQuery);
+        const updatedProofService = await Service.findById(service._id);
+        if (updatedProofService && syncPhotoOnlyStatus(updatedProofService, targetIdx)) await updatedProofService.save();
       console.log('✅ Unique images saved to database');
     }
 
@@ -2562,6 +2595,11 @@ router.delete('/:id/images/:imageId', auth, async (req, res) => {
       }
     }
 
+    const affectedPhotoItems = (service.services || []).reduce((indices, item, index) => {
+      if ((item.images || []).some(img => sameId(img._id, imageToDelete._id) || img.url === imageToDelete.url || (img.public_id && img.public_id === imageToDelete.public_id)) || (imageToDelete.itemId && sameId(item._id, imageToDelete.itemId)) || (imageToDelete.serviceIndex != null && Number(imageToDelete.serviceIndex) === index) || service.services.length === 1) indices.push(index);
+      return indices;
+    }, []);
+
     // Remove the image from the parent array if it exists
     if (imageIndex !== -1) {
       service.images.splice(imageIndex, 1);
@@ -2583,6 +2621,7 @@ router.delete('/:id/images/:imageId', auth, async (req, res) => {
     try {
       service.markModified('images');
       service.markModified('services');
+      affectedPhotoItems.forEach(index => syncPhotoOnlyStatus(service, index));
       await service.save({ validateBeforeSave: false });
       
       console.log('✅ Image removed from database (both parent and sub-services) via save');
@@ -2761,6 +2800,7 @@ router.delete('/:id/images-all', auth, async (req, res) => {
     
     service.markModified('images');
     service.markModified('services');
+    (service.services || []).forEach((item, index) => syncPhotoOnlyStatus(service, index));
     await service.save({ validateBeforeSave: false });
 
     console.log(`✅ All ${stats.totalDeleted} images removed from service`);
@@ -2959,6 +2999,7 @@ router.post('/:id/ultra-bulk', auth, upload.array('images', 5000), async (req, r
           }
           serviceDoc.services[targetIdx].images.push(...uploadedImages);
         }
+        syncPhotoOnlyStatus(serviceDoc, targetIdx);
         await serviceDoc.save();
         console.log('✅ Database save complete with sub-service mapping');
       }
