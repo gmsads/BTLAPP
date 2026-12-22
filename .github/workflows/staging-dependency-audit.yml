@@ -360,7 +360,7 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
   report-security-candidate:
-    if: contains(github.event.head_commit.message, 'report security candidates')
+    if: contains(github.event.head_commit.message, 'report security candidates') || contains(github.event.head_commit.message, 'advisory-recommended')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
