@@ -29,5 +29,8 @@
   },
   "devDependencies": {
     "nodemon": "^3.0.1"
+  },
+  "overrides": {
+    "image-size": "2.0.4"
   }
 }

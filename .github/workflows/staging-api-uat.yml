@@ -1,3 +1,4 @@
+# Run existing synthetic regression after the verified dependency rollout.
 name: Staging API UAT (synthetic)
 on:
   push:
