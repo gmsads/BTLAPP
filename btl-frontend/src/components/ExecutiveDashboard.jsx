@@ -127,8 +127,9 @@ const WorkerDashboard = ({ user, onLogout }) => {
     start.setHours(0, 0, 0, 0);
     const end = new Date(endDate);
     end.setHours(0, 0, 0, 0);
-    const diffTime = Math.abs(end - start);
-    return Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1;
+    // Match Owner/Admin campaign duration: next-day delivery is one day.
+    const days = Math.ceil((end - start) / (1000 * 60 * 60 * 24));
+    return Number.isFinite(days) && days >= 0 ? Math.max(1, days) : 0;
   };
 
   const getCampaignDayNumber = (date, startDate) => {
@@ -172,7 +173,8 @@ const WorkerDashboard = ({ user, onLogout }) => {
     
     let completedCount = 0;
     for (let d = 1; d <= totalDays; d++) {
-      if (readingsDays.has(d) && imagesDays.has(d)) {
+      const photoOnly = ['no-parking-boards', 'pole-boards', 'digital-wall-poster'].includes(service.serviceType);
+      if (imagesDays.has(d) && (photoOnly || readingsDays.has(d))) {
         completedCount++;
       }
     }

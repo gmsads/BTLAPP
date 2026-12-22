@@ -101,8 +101,9 @@ const ServiceList = ({ services, loading, onServiceSelect, onRefresh, showAssign
     start.setHours(0, 0, 0, 0);
     const end = new Date(endDate);
     end.setHours(0, 0, 0, 0);
-    const diffTime = Math.abs(end - start);
-    return Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1;
+    // Match Owner/Admin campaign duration: next-day delivery is one day.
+    const days = Math.ceil((end - start) / (1000 * 60 * 60 * 24));
+    return Number.isFinite(days) && days >= 0 ? Math.max(1, days) : 0;
   };
 
   const getCampaignDayNumber = (date, startDate) => {
