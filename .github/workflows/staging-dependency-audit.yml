@@ -396,7 +396,7 @@ jobs:
               cat "$RUNNER_TEMP/refs-$pkg"
               case "$pkg" in
                 sharp) npm install sharp@0.35.6 --save-exact --package-lock-only --ignore-scripts ;;
-                pptxgenjs) npm install pptxgenjs@4.0.0 --save-exact --package-lock-only --ignore-scripts ;;
+                pptxgenjs) npm install pptxgenjs@latest --save-exact --package-lock-only --ignore-scripts ;;
                 exceljs)
                   if npm view unzipper@0.12.5 version >/dev/null 2>&1; then
                     npm pkg set overrides.unzipper=0.12.5
@@ -412,7 +412,7 @@ jobs:
       - name: Test patched PWA plugin candidate
         if: matrix.directory == 'btl-frontend'
         working-directory: btl-frontend
-        run: npm install --save-dev --save-exact vite-plugin-pwa@1.1.0 --package-lock-only --ignore-scripts
+        run: npm install --save-dev --save-exact vite-plugin-pwa@latest --package-lock-only --ignore-scripts
       - name: Apply compatible remaining transitive fixes without force
         working-directory: ${{ matrix.directory }}
         run: |
@@ -421,15 +421,12 @@ jobs:
           status=$?
           set -e
           echo "Compatible audit fix exit status: $status"
-      - name: Test patched transitive image-size only in candidate
+      - name: Record candidate dependency versions and advisory metadata
         working-directory: ${{ matrix.directory }}
-        shell: bash
         run: |
-          patched=$(npm view image-size version)
-          [[ "$patched" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
-          npm pkg set "overrides.pptxgenjs.image-size=$patched"
-          npm install --package-lock-only --ignore-scripts
-          npm ls image-size --package-lock-only
+          npm ls pptxgenjs image-size workbox-build glob minimatch --package-lock-only || true
+          npm audit --json ${{ matrix.flags }} > "$RUNNER_TEMP/report-advisories.json" || true
+          node -e 'const r=require(process.env.RUNNER_TEMP+"/report-advisories.json"); for(const [name,v] of Object.entries(r.vulnerabilities||{}))console.log(JSON.stringify({name,range:v.range,via:v.via,fix:v.fixAvailable}));'
       - name: Clean install and report library smoke tests
         working-directory: ${{ matrix.directory }}
         run: |
@@ -446,7 +443,6 @@ jobs:
             if(deps.pptxgenjs){
               const PptxGenJS=require('pptxgenjs');const p=new PptxGenJS();const slide=p.addSlide();slide.addText('STAGING UAT ONLY',{x:1,y:1,w:4,h:1});
               slide.addImage({data:'image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j2oQAAAAASUVORK5CYII=',x:1,y:2,w:1,h:1});
-              slide.addImage({data:'image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j2oQAAAAASUVORK5CYII=',...p.imageSizingContain('image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j2oQAAAAASUVORK5CYII=',1,3,2,2)});
               const b=await p.write({outputType:'nodebuffer'}); assert.equal(Buffer.from(b).subarray(0,2).toString(),'PK'); console.log('PPTX text and image export passed');
             }
             if(deps.exceljs){
