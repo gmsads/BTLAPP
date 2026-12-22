@@ -1,0 +1,110 @@
+name: Staging patched dependency verification
+on:
+  push:
+    branches: [staging]
+    paths: ['.github/workflows/staging-patched-dependencies.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        directory: [btl-backend, btl-frontend]
+    defaults:
+      run:
+        working-directory: ${{ matrix.directory }}
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify public registry patched releases and prepare candidate
+        run: |
+          npm view image-size@2.0.4 version dist.integrity repository.url
+          if [ "${{ matrix.directory }}" = btl-frontend ]; then
+            npm view glob@14.0.2 version engines dist.integrity
+            npm view minimatch@11.0.8 version engines dist.integrity
+          fi
+          node - <<'NODE'
+          const fs=require('node:fs');
+          const p=JSON.parse(fs.readFileSync('package.json','utf8'));
+          p.overrides={...p.overrides,'image-size':'2.0.4'};
+          if(process.cwd().endsWith('btl-frontend')){
+            p.overrides['workbox-build']={...(p.overrides['workbox-build']||{}),glob:'14.0.2'};
+            p.overrides.glob={...(p.overrides.glob||{}),minimatch:'11.0.8'};
+          }
+          fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n');
+          NODE
+          npm install --package-lock-only --ignore-scripts
+          npm ls image-size glob minimatch pptxgenjs --package-lock-only || true
+      - name: Audit candidate lock before installation
+        run: |
+          flags=
+          if [ "${{ matrix.directory }}" = btl-backend ]; then flags=--omit=dev; fi
+          npm audit --json $flags > "$RUNNER_TEMP/btl-patched-audit.json" || true
+          node - <<'NODE'
+          const a=require(process.env.RUNNER_TEMP+'/btl-patched-audit.json');
+          if(!a.metadata?.vulnerabilities || a.error)throw Error('Invalid audit response');
+          console.log('AUDIT RESULT '+JSON.stringify(a.metadata.vulnerabilities));
+          for(const [name,v] of Object.entries(a.vulnerabilities||{}))console.log(JSON.stringify({name,severity:v.severity,fix:v.fixAvailable}));
+          if(a.metadata.vulnerabilities.total!==0)process.exitCode=1;
+          NODE
+      - name: Verify installation and PPTX image compatibility
+        run: |
+          npm ci --ignore-scripts
+          node --input-type=commonjs - <<'NODE'
+          const assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),zlib=require('node:zlib');
+          const PptxGenJS=require('pptxgenjs');
+          const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j2oQAAAAASUVORK5CYII=';
+          const url='image/png;base64,'+png;
+          const folder=fs.mkdtempSync(path.join(os.tmpdir(),'btl-uat-')),file=path.join(folder,'proof.png');
+          fs.writeFileSync(file,Buffer.from(png,'base64'));
+          (async()=>{
+            const p=new PptxGenJS(),s=p.addSlide();
+            s.addText('STAGING UAT ONLY',{x:1,y:1,w:4,h:1});
+            s.addImage({data:url,x:1,y:2,w:1,h:1});
+            s.addImage({path:file,x:3,y:2,w:1,h:1});
+            s.addImage({data:url,...p.imageSizingContain(url,1,3,2,2)});
+            s.addImage({path:file,...p.imageSizingCrop(file,3,3,2,2)});
+            const b=Buffer.from(await p.write({outputType:'nodebuffer'}));
+            assert.equal(b.subarray(0,2).toString(),'PK');
+            assert(b.length>1000);
+            console.log('PASS: PPTX data URL + file path + sizing + real zip export');
+            const dep=require('./package.json').dependencies;
+            if(dep.sharp){const sharp=require('sharp');const img=await sharp({create:{width:8,height:8,channels:3,background:'#0000ff'}}).png().toBuffer();assert.equal((await sharp(img).metadata()).width,8);console.log('PASS: backend image processing');}
+            if(dep.jspdf){const {jsPDF}=require('jspdf');const d=new jsPDF();d.text('UAT',10,10);assert(d.output('arraybuffer').byteLength>500);console.log('PASS: PDF export');}
+          })().catch(e=>{console.error(e.message);process.exitCode=1}).finally(()=>fs.rmSync(folder,{recursive:true,force:true}));
+          NODE
+      - name: Frontend bundling and PWA
+        if: matrix.directory == 'btl-frontend'
+        run: |
+          npm run build
+          test -f dist/index.html
+          test -f dist/sw.js
+          test -f dist/manifest.webmanifest
+          echo 'PASS: frontend and offline PWA generated'
+      - name: Backend syntax
+        if: matrix.directory == 'btl-backend'
+        run: |
+          node --check server.js
+          find routes models middleware utils -name '*.js' -exec node --check {} \;
+      - name: Export verified manifests (public source only)
+        run: |
+          node - <<'NODE'
+          const fs=require('node:fs'),zlib=require('node:zlib'),crypto=require('node:crypto');
+          const files={};for(const file of ['package.json','package-lock.json'])files[file]=fs.readFileSync(file,'utf8');
+          for(const entry of Object.values(JSON.parse(files['package-lock.json']).packages||{}))if(entry.resolved){
+            const u=new URL(entry.resolved);
+            if(u.username||u.password||u.search||u.hash||u.hostname!=='registry.npmjs.org')throw Error('Unexpected registry URL');
+          }
+          const raw=Buffer.from(JSON.stringify(files)),data=zlib.gzipSync(raw).toString('base64');
+          console.log('MANIFEST_SHA256 '+crypto.createHash('sha256').update(raw).digest('hex'));
+          for(let i=0;i<data.length;i+=3000)console.log('MANIFEST_CHUNK '+String(i/3000).padStart(4,'0')+' '+data.slice(i,i+3000));
+          console.log('MANIFEST_DONE '+Math.ceil(data.length/3000));
+          NODE
