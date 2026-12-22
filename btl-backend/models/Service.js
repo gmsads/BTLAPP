@@ -94,7 +94,7 @@ const serviceSchema = new mongoose.Schema({
       uploadedAt: { type: Date, default: Date.now },
       source: {
         type: String,
-        enum: ['camera', 'gallery', 'folder', 'upload'],
+        enum: ['camera', 'gallery', 'folder', 'bulk', 'upload'],
         default: 'gallery'
       },
       latitude: {
