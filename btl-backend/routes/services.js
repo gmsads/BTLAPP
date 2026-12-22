@@ -88,6 +88,54 @@ const isUserAuthorizedForService = (service, user) => {
   return (service.services || []).some(item => same(item.assignedTo));
 };
 
+// Keep original sub-item indices for existing web/mobile clients, but never expose siblings.
+const isWorker = user => ['user', 'executive'].includes(user.role);
+const sameId = (a, b) => a != null && b != null && String(a._id || a) === String(b._id || b);
+const workerItemIndices = (service, user) => {
+  const items = service.services || [];
+  const explicit = items.some(item => item.assignedTo);
+  return items.reduce((allowed, item, index) => {
+    if (sameId(item.assignedTo, user._id) || (!explicit && sameId(service.assignedTo, user._id))) allowed.push(index);
+    return allowed;
+  }, []);
+};
+const workerCanRead = (service, user) => !isWorker(user) || ((service.services || []).length ? workerItemIndices(service, user).length > 0 : sameId(service.assignedTo, user._id));
+const scopedWorkerService = (service, user) => {
+  const data = typeof service.toObject === 'function' ? service.toObject() : service;
+  if (!isWorker(user) || !(data.services || []).length) return data;
+  const allowed = workerItemIndices(data, user);
+  const items = data.services;
+  const visible = allowed.map(i => items[i]);
+  const matches = row => row.itemId ? visible.some(item => sameId(item._id, row.itemId)) : row.serviceIndex != null ? allowed.includes(Number(row.serviceIndex)) : items.length === 1 && allowed.length === 1;
+  const first = visible[0];
+  return {
+    ...data,
+    services: items.map((item, index) => allowed.includes(index) ? item : {}),
+    images: (data.images || []).filter(matches),
+    meterReadings: (data.meterReadings || []).filter(matches),
+    assignedTo: sameId(data.assignedTo, user._id) ? data.assignedTo : null,
+    primaryLocation: first?.location || null,
+    location: first?.location || null,
+    serviceType: first?.serviceType,
+    customServiceType: first?.customServiceType,
+    quantity: first?.quantity || 0,
+    totalQuantity: visible.reduce((sum, item) => sum + (item.quantity || 0), 0)
+  };
+};
+const workerRequestAllowed = (service, req) => {
+  if (!isWorker(req.user)) return true;
+  if (!workerCanRead(service, req.user)) return false;
+  const items = service.services || [];
+  if (!items.length) return true;
+  const index = items.findIndex(item => sameId(item._id, req.params.id));
+  const requested = req.extractedServiceIndex ?? req.query?.serviceIndex ?? (index >= 0 ? index : null);
+  return requested == null || workerItemIndices(service, req.user).includes(Number(requested));
+};
+const scopedImages = (service, user) => {
+  const data = scopedWorkerService(service, user);
+  return [...(data.images || []), ...(data.services || []).flatMap(item => item.images || [])];
+};
+
 // Create new service - WITH LOCATION PER SERVICE
 router.post('/', auth, async (req, res) => {
   try {
@@ -452,7 +500,7 @@ router.get('/assigned-to-me', auth, async (req, res) => {
 
     res.json({
       success: true,
-      services: services || []
+      services: services.filter(service => workerCanRead(service, req.user)).map(service => scopedWorkerService(service, req.user))
     });
 
   } catch (error) {
@@ -539,7 +587,7 @@ router.get('/:id', auth, async (req, res) => {
     const isClient = isServiceClient(service, req.user);
 
     // Check if user is authorized (creator, admin, owner, assigned worker, or client)
-    if (!isUserAuthorizedForService(service, req.user) && !isClient) {
+    if ((!isUserAuthorizedForService(service, req.user) && !isClient) || !workerRequestAllowed(service, req)) {
       return res.status(403).json({
         success: false,
         message: 'Not authorized to access this service'
@@ -548,7 +596,7 @@ router.get('/:id', auth, async (req, res) => {
 
     res.json({
       success: true,
-      service
+      service: scopedWorkerService(service, req.user)
     });
 
   } catch (error) {
@@ -631,31 +679,28 @@ router.patch('/:id/status', auth, async (req, res) => {
     }
 
     const oldStatus = service.status;
-    service.status = status;
-
-    const targetServiceIdx =
-      req.body.serviceIndex !== undefined && req.body.serviceIndex !== null && !isNaN(Number(req.body.serviceIndex))
-        ? Number(req.body.serviceIndex)
-        : req.extractedServiceIndex !== undefined
-        ? req.extractedServiceIndex
-        : null;
-
-    if (targetServiceIdx !== null && service.services && service.services[targetServiceIdx]) {
-      service.services[targetServiceIdx].status = status;
+    const items = service.services || [];
+    if (items.length) {
+      const target = getMeterItem(service, req);
+      const explicitlyTargeted = req.body.serviceIndex != null || req.body.itemId != null || req.extractedServiceIndex != null || items.some(item => sameId(item._id, req.params.id));
+      if (!target && (isWorker(req.user) || explicitlyTargeted)) {
+        return res.status(400).json({ success: false, message: 'Select a valid service item' });
+      }
+      if (target && !meterItemAuthorized(service, target, req.user)) {
+        return res.status(403).json({ success: false, message: 'Not authorized for this service item' });
+      }
+      const itemStatus = status === 'active' ? 'in-progress' : status;
+      if (target?.item) target.item.status = itemStatus;
+      else items.forEach(item => { item.status = itemStatus; });
+      service.status = items.every(item => item.status === 'completed') ? 'completed' : items.some(item => item.status !== 'pending') ? 'active' : 'pending';
       service.markModified('services');
-    } else if (service.services && service.services.length === 1) {
-      service.services[0].status = status;
-      service.markModified('services');
+    } else {
+      if (isWorker(req.user) && !sameId(service.assignedTo, req.user._id)) return res.status(403).json({ success: false, message: 'Not authorized for this service item' });
+      service.status = status;
     }
-    
-    // Set dates based on status changes
-    if (status === 'active' && oldStatus !== 'active') {
-      service.startDate = new Date();
-      console.log('✅ Start date set to:', service.startDate);
-    } else if (status === 'completed' && oldStatus !== 'completed') {
-      service.completionDate = new Date();
-      console.log('✅ Completion date set to:', service.completionDate);
-    }
+    // Preserve the planned campaign start date; record only whole-order completion.
+    if (service.status === 'completed' && oldStatus !== 'completed') service.completionDate = new Date();
+    else if (service.status !== 'completed' && oldStatus === 'completed') service.completionDate = undefined;
 
     await service.save();
 
@@ -667,8 +712,8 @@ router.patch('/:id/status', auth, async (req, res) => {
 
     res.json({
       success: true,
-      message: `Service status updated from ${oldStatus} to ${status}`,
-      service
+      message: `Service status updated from ${oldStatus} to ${service.status}`,
+      service: scopedWorkerService(service, req.user)
     });
 
   } catch (error) {
@@ -838,7 +883,7 @@ router.post('/:id/export-pdf', auth, async (req, res) => {
     }
 
     // Check if user is authorized (creator, admin, owner, or assigned worker)
-    if (!isUserAuthorizedForService(service, req.user)) {
+    if (isWorker(req.user) || !isUserAuthorizedForService(service, req.user)) {
       return res.status(403).json({
         success: false,
         message: 'Not authorized to export this service'
@@ -907,7 +952,7 @@ router.post('/:id/export-ppt', auth, async (req, res) => {
 
     const isClient = isServiceClient(service, req.user);
 
-    if (!isUserAuthorizedForService(service, req.user) && !isClient) {
+    if (isWorker(req.user) || (!isUserAuthorizedForService(service, req.user) && !isClient)) {
       return res.status(403).json({
         success: false,
         message: 'Not authorized to export this service'
@@ -1514,7 +1559,7 @@ router.post('/:id/images', auth, upload.array('images', 10), async (req, res) =>
       service: {
         _id: service._id,
         businessName: service.businessName,
-        images: service.images
+        images: scopedWorkerService(service, req.user).images
       }
     });
 
@@ -1548,7 +1593,7 @@ router.get('/:id/images', auth, async (req, res) => {
     // FIXED: Allow creator, admin, owner, client of service, and assigned workers to view images
     const isClient = isServiceClient(service, req.user);
 
-    const isAuthorized = isUserAuthorizedForService(service, req.user) || isClient;
+    const isAuthorized = (isUserAuthorizedForService(service, req.user) || isClient) && workerRequestAllowed(service, req);
 
     if (!isAuthorized) {
       return res.status(403).json({
@@ -1558,10 +1603,7 @@ router.get('/:id/images', auth, async (req, res) => {
     }
 
     // Combine global images and any sub-service images
-    const allImages = [
-      ...(service.images || []),
-      ...((service.services || []).flatMap(s => s.images || []))
-    ].filter((img, i, arr) => arr.findIndex(t => (t.public_id && t.public_id === img.public_id) || (t.url && t.url === img.url) || ((t._id || t.id) && (img._id || img.id) && (t._id || t.id).toString() === (img._id || img.id).toString())) === i);
+    const allImages = scopedImages(service, req.user).filter((img, i, arr) => arr.findIndex(t => (t.public_id && t.public_id === img.public_id) || (t.url && t.url === img.url) || ((t._id || t.id) && (img._id || img.id) && (t._id || t.id).toString() === (img._id || img.id).toString())) === i);
 
     res.json({
       success: true,
@@ -1749,7 +1791,7 @@ router.post('/:id/meter-readings', auth, upload.fields([
       success: true,
       message: 'Meter reading added successfully',
       meterReading,
-      service
+      service: scopedWorkerService(service, req.user)
     });
 
   } catch (error) {
@@ -1769,14 +1811,14 @@ router.get('/check/:id', auth, async (req, res) => {
   try {
     const service = await Service.findById(req.params.id);
     if (service) {
-      if (!isUserAuthorizedForService(service, req.user) && !isServiceClient(service, req.user)) return res.status(403).json({ success: false, message: 'Not authorized to access this service' });
+      if ((!isUserAuthorizedForService(service, req.user) && !isServiceClient(service, req.user)) || !workerRequestAllowed(service, req)) return res.status(403).json({ success: false, message: 'Not authorized to access this service' });
       res.json({
         success: true,
         message: 'Service exists',
         service: {
           _id: service._id,
           businessName: service.businessName,
-          hasMeterReadings: service.meterReadings && service.meterReadings.length > 0
+          hasMeterReadings: (scopedWorkerService(service, req.user).meterReadings || []).length > 0
         }
       });
     } else {
@@ -1870,7 +1912,7 @@ router.delete('/:id/meter-readings/:readingId', auth, async (req, res) => {
     res.json({
       success: true,
       message: 'Meter reading deleted successfully',
-      service
+      service: scopedWorkerService(service, req.user)
     });
 
   } catch (error) {
@@ -2503,6 +2545,11 @@ router.delete('/:id/images/:imageId', auth, async (req, res) => {
       _id: imageToDelete._id?.toString()
     });
 
+    // Never remove proof belonging to a sibling item.
+    if (isWorker(req.user) && !scopedImages(service, req.user).some(img => sameId(img._id, imageToDelete._id) || (img.public_id && img.public_id === imageToDelete.public_id))) {
+      return res.status(403).json({ success: false, message: 'Not authorized for this service item' });
+    }
+
     // Delete from Cloudinary if public_id exists
     if (imageToDelete.public_id) {
       try {
@@ -2622,7 +2669,7 @@ router.delete('/:id/images-all', auth, async (req, res) => {
     // Check authorization (creator, admin, owner, or assigned worker)
     const isAuthorized = isUserAuthorizedForService(service, req.user);
 
-    if (!isAuthorized) {
+    if (!isAuthorized || isWorker(req.user)) {
       console.log('❌ User not authorized to delete all images');
       return res.status(403).json({
         success: false,
