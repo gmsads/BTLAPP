@@ -97,6 +97,8 @@ jobs:
           find routes models middleware utils -name '*.js' -exec node --check {} \;
       - name: Export verified manifests (public source only)
         run: |
+          echo "BASE_COMMIT $(git rev-parse HEAD)"
+          echo "BASE_TREE $(git rev-parse 'HEAD^{tree}')"
           node - <<'NODE'
           const fs=require('node:fs'),zlib=require('node:zlib'),crypto=require('node:crypto');
           const files={};for(const file of ['package.json','package-lock.json'])files[file]=fs.readFileSync(file,'utf8');
