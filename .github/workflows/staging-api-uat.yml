@@ -1,0 +1,95 @@
+name: Staging API UAT (synthetic)
+on:
+  push:
+    branches: [staging]
+    paths: ['.github/workflows/staging-api-uat.yml']
+permissions:
+  contents: read
+jobs:
+  staging-api-uat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Run isolated staging API tests
+        shell: bash
+        run: |
+          node <<'NODE'
+          const crypto = require('node:crypto');
+          const zlib = require('node:zlib');
+          const base = 'https://staging.btlmanager.in/api';
+          const prefix = 'UAT_API_' + crypto.randomBytes(5).toString('hex');
+          const pass = () => 'Uat!' + crypto.randomBytes(20).toString('hex');
+          const phone = () => '0000' + String(crypto.randomInt(100000, 999999));
+          let passed = 0;
+          const check = (condition, label) => { if (!condition) throw Error('FAIL: '+label); ++passed; console.log('PASS: '+label); };
+          async function req(label, method, path, token, body, expected = 200) {
+            const headers = token ? { Authorization: 'Bearer '+token } : {};
+            if (body && !(body instanceof FormData)) { headers['Content-Type']='application/json'; body=JSON.stringify(body); }
+            const r = await fetch(base+path,{method,headers,body,redirect:'error',signal:AbortSignal.timeout(60000)});
+            check(r.status === expected, label+' (HTTP '+r.status+', expected '+expected+')');
+            return r.json().catch(()=>({}));
+          }
+          async function signup(suffix,role, businessName) {
+            const password=pass(), contactNumber=phone(), username=prefix+'_'+suffix;
+            const data=await req('register '+suffix,'POST','/auth/register',null,{username,password,contactNumber,role,ownerLevel:role==='owner'?'standard':undefined,businessName},201);
+            return {token:data.token,id:data.user.id,password,contactNumber,username};
+          }
+          async function child(owner,suffix,role,businessName) {
+            const password=pass(), contactNumber=phone(), username=prefix+'_'+suffix;
+            const data=await req('owner create '+suffix,'POST','/owner/users',owner.token,{username,password,contactNumber,role,businessName},201);
+            const login=await req('login '+suffix,'POST','/auth/login',null,{password,contactNumber});
+            check(login.user.id===data.user.id&&login.user.role===role, 'role and identity '+suffix);
+            return {id:data.user.id,token:login.token,username,contactNumber};
+          }
+          function chunk(name,data){const t=Buffer.from(name),n=Buffer.alloc(4);n.writeUInt32BE(data.length);let crc=0xffffffff;for(const b of Buffer.concat([t,data])){crc^=b;for(let i=0;i<8;i++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);}const c=Buffer.alloc(4);c.writeUInt32BE((crc^0xffffffff)>>>0);return Buffer.concat([n,t,data,c]);}
+          function png(seed){const h=Buffer.alloc(13);h.writeUInt32BE(64,0);h.writeUInt32BE(64,4);h[8]=8;h[9]=2;const raw=Buffer.alloc(64*193);for(let y=0;y<64;y++)for(let x=0;x<64;x++){const i=y*193+1+x*3;raw[i]=(x*seed+y)%256;raw[i+1]=(y*seed+x)%256;raw[i+2]=(x*y+seed)%256;}return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',h),chunk('IDAT',zlib.deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);}
+          function photo(index,seed,gps,vehicle){const f=new FormData();f.append('images',new Blob([png(seed)],{type:'image/png'}),'UAT_SYNTHETIC_'+seed+'.png');f.append('serviceIndex',String(index));f.append('source','upload');f.append('caption','SYNTHETIC UAT ONLY; not an actual field visit');f.append('locationAddress','SYNTHETIC TEST COORDINATES; not a real location');if(gps){f.append('latitude','0.12345');f.append('longitude','0.12345');}if(vehicle)f.append('autoNumber',vehicle);return f;}
+          (async()=>{
+            await req('health','GET','/health',null,undefined);
+            await req('unauthenticated private access rejected','GET','/services/my-services',null,undefined,401);
+            await req('public Superadmin registration rejected','POST','/auth/register',null,{username:prefix+'_forbidden',contactNumber:phone(),password:pass(),role:'admin'},403);
+            const owner=await signup('OWNER','owner'), outsider=await signup('OUTSIDE','owner');
+            const business=prefix+'_BUSINESS';
+            const worker=await child(owner,'WORKER1','user'), siblingWorker=await child(owner,'WORKER2','user'), client=await child(owner,'CLIENT','client',business);
+            const unrelatedClient=await signup('UNLINKED','client',business);
+            const date=new Date().toISOString().slice(0,10);
+            const created=await req('create mixed synthetic fixed-location order','POST','/services',owner.token,{businessName:business,ownerName:client.username,contactNumber:client.contactNumber,clientId:client.id,description:'STAGING API UAT ONLY - no real customer or field work',startDate:date,services:[{serviceType:'pole-boards',quantity:1,location:{type:'manual',address:'UAT_SIBLING_PRIVATE'}},{serviceType:'no-parking-boards',quantity:1,location:{type:'manual',address:'UAT_WORKER_ASSIGNED'}}]},201);
+            const id=created.service._id;
+            await req('assign worker to item 1','PATCH','/services/'+id+'/assign',owner.token,{assignedTo:worker.id,serviceIndex:1,assignAll:false});
+            await req('assign separate worker to item 0','PATCH','/services/'+id+'/assign',owner.token,{assignedTo:siblingWorker.id,serviceIndex:0,assignAll:false});
+            const parent=(await req('owner can read both items','GET','/services/'+id,owner.token)).service;
+            const siblingId=parent.services[0]._id;
+            await req('unrelated owner cannot access service','GET','/services/'+id,outsider.token,undefined,403);
+            await req('unrelated client cannot access service','GET','/services/'+id,unrelatedClient.token,undefined,403);
+            const unrelated=await req('unlinked client same-name list','GET','/services/my-services',unrelatedClient.token);
+            check(!unrelated.services.some(s=>s._id===id),'same business name does not grant access');
+            await req('worker cannot read sibling item','GET','/services/'+siblingId,worker.token,undefined,403);
+            await req('worker cannot read sibling proof route','GET','/services/'+id+'_0/images',worker.token,undefined,403);
+            await req('worker cannot update sibling status','PATCH','/services/'+id+'/status',worker.token,{serviceIndex:0,status:'completed'},403);
+            await req('worker cannot upload to sibling','POST','/services/'+id+'/images',worker.token,photo(0,3,true),403);
+            await req('worker GPS omitted rejected','POST','/services/'+id+'/images',worker.token,photo(1,5,false),400);
+            await req('owner uploads sibling synthetic proof','POST','/services/'+id+'/images',owner.token,photo(0,7,false));
+            await req('worker uploads synthetic GPS proof','POST','/services/'+id+'/images',worker.token,photo(1,11,true));
+            const list=await req('worker assigned service list','GET','/services/assigned-to-me',worker.token);
+            const mine=list.services.find(s=>s._id===id);
+            check(mine&&Object.keys(mine.services[0]).length===0&&mine.services[1].serviceType==='no-parking-boards','sibling item redacted; original assigned index preserved');
+            check(!JSON.stringify(mine).includes('UAT_SIBLING_PRIVATE'),'sibling private location absent');
+            check(mine.images.length===1&&Number(mine.images[0].location?.lat??mine.images[0].latitude)===0.12345&&Number(mine.images[0].location?.lng??mine.images[0].longitude)===0.12345,'synthetic GPS persisted on assigned proof only');
+            const direct=await req('worker scoped direct service','GET','/services/'+id,worker.token);
+            check(direct.service.images.length===1&&Object.keys(direct.service.services[0]).length===0,'direct service endpoint scoped');
+            const imgs=await req('worker scoped images endpoint','GET','/services/'+id+'/images',worker.token);
+            check(imgs.images.length===1,'worker image endpoint excludes sibling proof');
+            await req('worker cannot export full order','POST','/services/'+id+'/export-ppt',worker.token,{},403);
+            const clientServices=await req('linked client sees own work','GET','/services/my-services',client.token);
+            const linked=clientServices.services.find(s=>s._id===id);
+            check(linked&&linked.status==='completed'&&linked.services.every(s=>s.status==='completed'),'both completed items aggregate to completed parent');
+            check(linked.images.some(x=>Number(x.location?.lat??x.latitude)===0.12345),'linked client sees synthetic GPS proof');
+            const end=new Date(Date.now()+86400000).toISOString().slice(0,10);
+            const vehicles=await req('create vehicle validation test order','POST','/services',owner.token,{businessName:prefix+'_VEHICLE',ownerName:client.username,contactNumber:client.contactNumber,startDate:date,endDate:end,description:'STAGING SYNTHETIC VEHICLE VALIDATION',services:[{serviceType:'mobile-vans',quantity:1,location:{type:'manual',address:'UAT_VAN'}},{serviceType:'auto-tops',quantity:1,location:{type:'manual',address:'UAT_AUTO'}}]},201);
+            const v=vehicles.service._id;
+            await req('assign synthetic vehicle items','PATCH','/services/'+v+'/assign',owner.token,{assignedTo:worker.id,assignAll:true});
+            await req('mobile van vehicle number required','POST','/services/'+v+'/images',worker.token,photo(0,13,true),400);
+            await req('auto vehicle number required','POST','/services/'+v+'/images',worker.token,photo(1,17,true),400);
+            console.log('STAGING API UAT PASSED: '+passed+' assertions. All records and coordinates were synthetic. No production requests.');
+          })().catch(e=>{console.error(e.message);process.exitCode=1;});
+          NODE
