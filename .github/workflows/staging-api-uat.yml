@@ -45,7 +45,13 @@ jobs:
           function png(seed){const h=Buffer.alloc(13);h.writeUInt32BE(64,0);h.writeUInt32BE(64,4);h[8]=8;h[9]=2;const raw=Buffer.alloc(64*193);for(let y=0;y<64;y++)for(let x=0;x<64;x++){const i=y*193+1+x*3;raw[i]=(x*seed+y)%256;raw[i+1]=(y*seed+x)%256;raw[i+2]=(x*y+seed)%256;}return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',h),chunk('IDAT',zlib.deflateSync(raw)),chunk('IEND',Buffer.alloc(0))]);}
           function photo(index,seed,gps,vehicle){const f=new FormData();f.append('images',new Blob([png(seed)],{type:'image/png'}),'UAT_SYNTHETIC_'+seed+'.png');f.append('serviceIndex',String(index));f.append('source','upload');f.append('caption','SYNTHETIC UAT ONLY; not an actual field visit');f.append('locationAddress','SYNTHETIC TEST COORDINATES; not a real location');if(gps){f.append('latitude','0.12345');f.append('longitude','0.12345');}if(vehicle)f.append('autoNumber',vehicle);return f;}
           (async()=>{
-            await req('health','GET','/health',null,undefined);
+            let ready=false;
+            for(let n=1;n<=8;n++){
+              try { const r=await fetch(base+'/health',{redirect:'error',signal:AbortSignal.timeout(12000)}); if(r.ok && (await r.json()).status==='ok'){ready=true;break;} console.log('Readiness attempt '+n+': HTTP '+r.status); }
+              catch(e){console.log('Readiness attempt '+n+': '+(e.cause?.code||e.name));}
+              if(n<8) await new Promise(resolve=>setTimeout(resolve,10000));
+            }
+            check(ready,'staging API ready');
             await req('unauthenticated private access rejected','GET','/services/my-services',null,undefined,401);
             await req('public Superadmin registration rejected','POST','/auth/register',null,{username:prefix+'_forbidden',contactNumber:phone(),password:pass(),role:'admin'},403);
             const owner=await signup('OWNER','owner'), outsider=await signup('OUTSIDE','owner');
@@ -91,5 +97,5 @@ jobs:
             await req('mobile van vehicle number required','POST','/services/'+v+'/images',worker.token,photo(0,13,true),400);
             await req('auto vehicle number required','POST','/services/'+v+'/images',worker.token,photo(1,17,true),400);
             console.log('STAGING API UAT PASSED: '+passed+' assertions. All records and coordinates were synthetic. No production requests.');
-          })().catch(e=>{console.error(e.message);process.exitCode=1;});
+          })().catch(e=>{console.error(e.message, e.cause?.code || "");process.exitCode=1;});
           NODE
