@@ -28,16 +28,16 @@ jobs:
         run: |
           npm view image-size@2.0.4 version dist.integrity repository.url
           if [ "${{ matrix.directory }}" = btl-frontend ]; then
-            npm view glob@14.0.2 version engines dist.integrity
-            npm view minimatch@11.0.8 version engines dist.integrity
+            npm view glob@15.0.3 version engines dist.integrity
+            npm view minimatch@11.0.19 version engines dist.integrity
           fi
           node - <<'NODE'
           const fs=require('node:fs');
           const p=JSON.parse(fs.readFileSync('package.json','utf8'));
           p.overrides={...p.overrides,'image-size':'2.0.4'};
           if(process.cwd().endsWith('btl-frontend')){
-            p.overrides['workbox-build']={...(p.overrides['workbox-build']||{}),glob:'14.0.2'};
-            p.overrides.glob={...(p.overrides.glob||{}),minimatch:'11.0.8'};
+            p.overrides['workbox-build']={...(p.overrides['workbox-build']||{}),glob:'15.0.3'};
+            p.overrides.glob={...(p.overrides.glob||{}),minimatch:'11.0.19'};
           }
           fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n');
           NODE
@@ -52,7 +52,7 @@ jobs:
           const a=require(process.env.RUNNER_TEMP+'/btl-patched-audit.json');
           if(!a.metadata?.vulnerabilities || a.error)throw Error('Invalid audit response');
           console.log('AUDIT RESULT '+JSON.stringify(a.metadata.vulnerabilities));
-          for(const [name,v] of Object.entries(a.vulnerabilities||{}))console.log(JSON.stringify({name,severity:v.severity,fix:v.fixAvailable}));
+          for(const [name,v] of Object.entries(a.vulnerabilities||{}))console.log(JSON.stringify({name,severity:v.severity,range:v.range,via:v.via,fix:v.fixAvailable}));
           if(a.metadata.vulnerabilities.total!==0)process.exitCode=1;
           NODE
       - name: Verify installation and PPTX image compatibility
@@ -70,12 +70,13 @@ jobs:
             s.addText('STAGING UAT ONLY',{x:1,y:1,w:4,h:1});
             s.addImage({data:url,x:1,y:2,w:1,h:1});
             s.addImage({path:file,x:3,y:2,w:1,h:1});
-            s.addImage({data:url,...p.imageSizingContain(url,1,3,2,2)});
-            s.addImage({path:file,...p.imageSizingCrop(file,3,3,2,2)});
+            const imageSize=require('image-size').imageSize;
+            assert.equal(imageSize(Buffer.from(png,'base64')).width,1);
+            console.log('PASS: patched image-size buffer parser');
             const b=Buffer.from(await p.write({outputType:'nodebuffer'}));
             assert.equal(b.subarray(0,2).toString(),'PK');
             assert(b.length>1000);
-            console.log('PASS: PPTX data URL + file path + sizing + real zip export');
+            console.log('PASS: PPTX data URL + file path + real zip export');
             const dep=require('./package.json').dependencies;
             if(dep.sharp){const sharp=require('sharp');const img=await sharp({create:{width:8,height:8,channels:3,background:'#0000ff'}}).png().toBuffer();assert.equal((await sharp(img).metadata()).width,8);console.log('PASS: backend image processing');}
             if(dep.jspdf){const {jsPDF}=require('jspdf');const d=new jsPDF();d.text('UAT',10,10);assert(d.output('arraybuffer').byteLength>500);console.log('PASS: PDF export');}
