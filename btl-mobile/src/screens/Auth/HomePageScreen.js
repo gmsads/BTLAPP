@@ -131,6 +131,10 @@ export default function HomePageScreen() {
       setLoginMessage('Please fill in all fields');
       return;
     }
+    if (!/^[0-9]{10}$/.test(loginData.contactNumber.trim())) {
+      setLoginMessage('Please enter exactly 10 digits');
+      return;
+    }
     setLoading(true);
     setLoginMessage('');
     try {
@@ -155,6 +159,10 @@ export default function HomePageScreen() {
       !registerData.password
     ) {
       setRegisterMessage('Please fill in all required fields');
+      return;
+    }
+    if (!/^[0-9]{10}$/.test(registerData.contactNumber.trim())) {
+      setRegisterMessage('Please enter exactly 10 digits');
       return;
     }
     if (registerData.password !== registerData.confirmPassword) {
@@ -438,7 +446,7 @@ export default function HomePageScreen() {
               <Text style={styles.label}>Mobile Number</Text>
               <TextInput
                 style={styles.input}
-                placeholder="Enter your mobile number"
+                placeholder="Enter 10-digit mobile number"
                 placeholderTextColor={COLORS.textLight}
                 keyboardType="phone-pad"
                 value={loginData.contactNumber}
@@ -539,7 +547,7 @@ export default function HomePageScreen() {
                 <Text style={styles.label}>Mobile Number *</Text>
                 <TextInput
                   style={styles.input}
-                  placeholder="Enter your mobile number"
+                  placeholder="Enter 10-digit mobile number"
                   placeholderTextColor={COLORS.textLight}
                   keyboardType="phone-pad"
                   value={registerData.contactNumber}

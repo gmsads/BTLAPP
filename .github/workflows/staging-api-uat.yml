@@ -9,8 +9,19 @@ permissions:
 jobs:
   staging-api-uat:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 15
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check backend syntax
+        run: find btl-backend/routes btl-backend/models btl-backend/utils -name '*.js' -print0 | xargs -0 -n1 node --check; node --check btl-backend/server.js
+      - name: Build staging frontend
+        working-directory: btl-frontend
+        run: npm ci --ignore-scripts && npm run build
       - name: Run isolated staging API tests
         shell: bash
         run: |
@@ -53,12 +64,34 @@ jobs:
               if(n<8) await new Promise(resolve=>setTimeout(resolve,10000));
             }
             check(ready,'staging API ready');
+            let deployed=false;
+            for(let n=0;n<18;n++){
+              try{
+                const r=await fetch(base+'/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({contactNumber:'00000000000',password:pass()}),redirect:'error',signal:AbortSignal.timeout(10000)});
+                const d=await r.json();
+                if(r.status===400 && d.message==='Please enter exactly 10 digits'){deployed=true;break;}
+              }catch{}
+              await new Promise(r=>setTimeout(r,10000));
+            }
+            check(deployed,'new ten-digit server revision deployed');
+            await req('invalid GPS rejected','GET','/geocode/reverse?lat=999&lng=0',null,undefined,400);
+            for(const number of ['000000000','00000000000','00000abcde']){
+              await req('invalid registration number rejected','POST','/auth/register',null,{username:prefix+'_INVALID',contactNumber:number,password:pass(),role:'user'},400);
+            }
             await req('unauthenticated private access rejected','GET','/services/my-services',null,undefined,401);
             await req('public Superadmin registration rejected','POST','/auth/register',null,{username:prefix+'_forbidden',contactNumber:phone(),password:pass(),role:'admin'},403);
             const owner=await signup('OWNER','owner'), outsider=await signup('OUTSIDE','owner');
             const business=prefix+'_BUSINESS';
             const worker=await child(owner,'WORKER1','user'), siblingWorker=await child(owner,'WORKER2','user'), client=await child(owner,'CLIENT','client',business);
             const unrelatedClient=await signup('UNLINKED','client',business);
+            await req('owner rejects duplicate mobile across roles','POST','/owner/users',owner.token,{username:prefix+'_DUPLICATE',contactNumber:client.contactNumber,password:pass(),role:'user'},400);
+            await req('owner rejects 11 digits','POST','/owner/users',owner.token,{username:prefix+'_LONG',contactNumber:'00000000000',password:pass(),role:'user'},400);
+            await req('owner rejects duplicate mobile on edit','PUT','/owner/users/'+worker.id,owner.token,{username:worker.username,contactNumber:client.contactNumber,role:'user'},400);
+            await req('owner rejects 11 digits on edit','PUT','/owner/users/'+worker.id,owner.token,{username:worker.username,contactNumber:'00000000000',role:'user'},400);
+            const outsideWorker=await child(outsider,'OUT_WORKER','user');
+            const tracked=await req('owner tracking route','GET','/locations/live',owner.token);
+            check(tracked.workers.some(w=>w._id===worker.id)&&!tracked.workers.some(w=>w._id===outsideWorker.id),'owner sees own worker only');
+            await req('owner cannot read foreign worker history','GET','/locations/history/'+outsideWorker.id,owner.token,undefined,403);
             const date=new Date().toISOString().slice(0,10);
             const created=await req('create mixed synthetic fixed-location order','POST','/services',owner.token,{businessName:business,ownerName:client.username,contactNumber:client.contactNumber,clientId:client.id,description:'STAGING API UAT ONLY - no real customer or field work',startDate:date,services:[{serviceType:'pole-boards',quantity:1,location:{type:'manual',address:'UAT_SIBLING_PRIVATE'}},{serviceType:'no-parking-boards',quantity:1,location:{type:'manual',address:'UAT_WORKER_ASSIGNED'}}]},201);
             const id=created.service._id;
@@ -66,6 +99,14 @@ jobs:
             await req('assign separate worker to item 0','PATCH','/services/'+id+'/assign',owner.token,{assignedTo:siblingWorker.id,serviceIndex:0,assignAll:false});
             const parent=(await req('owner can read both items','GET','/services/'+id,owner.token)).service;
             const siblingId=parent.services[0]._id;
+            const before=await req('tracking before work starts','GET','/locations/live',owner.token);
+            check(!before.workers.find(w=>w._id===worker.id)?.runningServices.some(r=>r.businessName===business),'pending campaign excluded from running list');
+            await req('worker starts assigned item','PATCH','/services/'+id+'/status',worker.token,{serviceIndex:1,status:'active'});
+            const started=(await req('persisted start status after reload','GET','/services/'+id,owner.token)).service;
+            check(started.status==='active'&&started.services[1].status==='in-progress'&&started.services[0].status==='pending','only assigned item started; sibling remains pending');
+            const running=await req('tracking after work starts','GET','/locations/live',owner.token);
+            check(running.workers.find(w=>w._id===worker.id)?.runningServices.some(r=>r.businessName===business),'started item appears in running services');
+            check(!running.workers.find(w=>w._id===siblingWorker.id)?.runningServices.some(r=>r.businessName===business),'pending sibling excluded from running services');
             await req('unrelated owner cannot access service','GET','/services/'+id,outsider.token,undefined,403);
             await req('unrelated client cannot access service','GET','/services/'+id,unrelatedClient.token,undefined,403);
             const unrelated=await req('unlinked client same-name list','GET','/services/my-services',unrelatedClient.token);

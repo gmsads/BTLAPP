@@ -78,10 +78,10 @@ app.get('/api/geocode/reverse', async (req, res) => {
   try {
     const { lat, lng } = req.query;
     
-    if (!lat || !lng) {
+    if (typeof lat !== 'string' || typeof lng !== 'string' || !lat.trim() || !lng.trim() || !Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng)) || Math.abs(Number(lat)) > 90 || Math.abs(Number(lng)) > 180) {
       return res.status(400).json({
         success: false,
-        message: 'Latitude and longitude are required'
+        message: 'Valid latitude and longitude are required'
       });
     }
 
@@ -109,7 +109,9 @@ app.get('/api/geocode/reverse', async (req, res) => {
     );
     clearTimeout(timeoutId);
 
+    if (!response.ok) return res.status(502).json({ success: false, message: 'Address lookup unavailable; retain GPS coordinates' });
     const data = await response.json();
+    if (!data || data.error || (!data.address && !data.display_name)) return res.status(502).json({ success: false, message: 'Address lookup unavailable; retain GPS coordinates' });
     if (geocodeCache.size > 1000) geocodeCache.clear();
     geocodeCache.set(cacheKey, { data, ts: Date.now() });
     

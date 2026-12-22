@@ -261,12 +261,12 @@ router.post('/users', async (req, res) => {
       });
     }
 
-    const cleanContactNumber = contactNumber.toString().trim().replace(/[\s-]/g, '');
-    const mobileRegex = /^[0-9]{10,15}$/;
+    const cleanContactNumber = typeof contactNumber === 'string' ? contactNumber.trim() : '';
+    const mobileRegex = /^[0-9]{10}$/;
     if (!mobileRegex.test(cleanContactNumber)) {
       return res.status(400).json({ 
         success: false, 
-        message: 'Please enter a valid mobile number (10-15 digits)' 
+        message: 'Please enter a valid mobile number (exactly 10 digits)' 
       });
     }
 
@@ -448,13 +448,13 @@ router.put('/users/:id', async (req, res) => {
     };
 
     // Check if contactNumber already exists (excluding current user)
-    if (contactNumber && contactNumber.toString().trim()) {
-      const cleanContactNumber = contactNumber.toString().trim().replace(/[\s-]/g, '');
-      const mobileRegex = /^[0-9]{10,15}$/;
+    if (contactNumber !== undefined) {
+      const cleanContactNumber = typeof contactNumber === 'string' ? contactNumber.trim() : '';
+      const mobileRegex = /^[0-9]{10}$/;
       if (!mobileRegex.test(cleanContactNumber)) {
         return res.status(400).json({
           success: false,
-          message: 'Please enter a valid mobile number (10-15 digits)'
+          message: 'Please enter a valid mobile number (exactly 10 digits)'
         });
       }
       const existingContact = await User.findOne({

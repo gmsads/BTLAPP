@@ -16,12 +16,12 @@ const userSchema = new mongoose.Schema({
     unique: true,
     trim: true,
     minlength: 10,
-    maxlength: 15,
+    maxlength: 10,
     validate: {
       validator: function(v) {
-        return /^[0-9]{10,15}$/.test(v);
+        return /^[0-9]{10}$/.test(v);
       },
-      message: 'Please enter a valid mobile number (10-15 digits)'
+      message: 'Please enter a valid mobile number (exactly 10 digits)'
     }
   },
   email: {

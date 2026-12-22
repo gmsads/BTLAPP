@@ -4008,11 +4008,11 @@ const AddUserForm = ({ onUserAdded, isMobile, colors, buttonStyle }) => {
         <input
           type="tel"
           name="contactNumber"
-          placeholder="Contact Number (10-15 digits)"
+          placeholder="Contact Number (10 digits)"
           value={formData.contactNumber}
           onChange={handleChange}
           required
-          pattern="[0-9]{10,15}"
+          pattern="[0-9]{10}"
           style={inputStyle}
         />
         <input
@@ -4227,11 +4227,11 @@ const EditUserForm = ({ user, onUserUpdated, isMobile, colors, buttonStyle }) =>
           <input
             type="tel"
             name="contactNumber"
-            placeholder="Contact Number (10-15 digits)"
+            placeholder="Contact Number (10 digits)"
             value={formData.contactNumber}
             onChange={handleChange}
             required
-            pattern="[0-9]{10,15}"
+            pattern="[0-9]{10}"
             style={inputStyle}
           />
           <select

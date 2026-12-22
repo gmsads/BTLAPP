@@ -8,6 +8,7 @@ import {
   ScrollView,
   RefreshControl,
   ActivityIndicator,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { AuthContext } from '../../context/AuthContext';
@@ -114,8 +115,8 @@ export default function ExecutiveDashboard({ navigation }) {
               numberOfDays: sub.numberOfDays || service.numberOfDays || 1,
               location: sub.location || sub.serviceLocation || service.primaryLocation || service.location,
               serviceLocation: sub.location || sub.serviceLocation || service.primaryLocation || service.location,
-              status: sub.status || service.status || 'pending',
-              itemStatus: sub.status || service.status || 'pending',
+              status: (sub.status === 'in-progress' ? 'active' : (sub.status || service.status || 'pending')),
+              itemStatus: (sub.status === 'in-progress' ? 'active' : (sub.status || service.status || 'pending')),
               assignedTo: itemAssignedTo || user,
               images: itemImages,
               meterReadings: service.meterReadings || [],
@@ -431,13 +432,22 @@ export default function ExecutiveDashboard({ navigation }) {
 
                   <TouchableOpacity
                     style={styles.startViewBtn}
-                    onPress={() => {
+                    onPress={async () => {
                       const nextStatus = srv.itemStatus === 'pending' ? 'active' : srv.itemStatus;
                       if (srv.itemStatus === 'pending' && srv.originalServiceId) {
-                        API.patch(`/services/${srv.originalServiceId}/status`, {
-                          status: 'active',
-                          serviceIndex: srv.serviceIndex,
-                        }).catch(() => {});
+                        try {
+                          const result = await API.patch(`/services/${srv.originalServiceId}/status`, {
+                            status: 'active',
+                            ...(srv.isMultiService ? {serviceIndex: srv.serviceIndex} : {}),
+                          });
+                          const data = result.data?.service;
+                          const status = srv.isMultiService ? data?.services?.[srv.serviceIndex]?.status : data?.status;
+                          if (!result.data?.success || !['active', 'in-progress'].includes(status)) throw Error('Start was not confirmed');
+                          await fetchServices();
+                        } catch (error) {
+                          Alert.alert('Unable to start work', error.response?.data?.message || error.message);
+                          return;
+                        }
                       }
                       navigation.navigate('ServiceDetails', {
                         service: {

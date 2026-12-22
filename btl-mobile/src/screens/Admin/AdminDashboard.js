@@ -275,6 +275,10 @@ export default function AdminDashboard({ navigation }) {
       Alert.alert('Validation', 'Please fill Username, Email, and Contact Number.');
       return;
     }
+    if (!/^[0-9]{10}$/.test(userForm.contactNumber.trim())) {
+      Alert.alert('Validation', 'Please enter exactly 10 digits.');
+      return;
+    }
     if (!editingUser && (!userForm.password || userForm.password.length < 6)) {
       Alert.alert('Validation', 'Password must be at least 6 characters.');
       return;
@@ -1263,7 +1267,7 @@ export default function AdminDashboard({ navigation }) {
               <Text style={styles.inputLabel}>Contact Number *</Text>
               <TextInput
                 style={styles.input}
-                placeholder="Enter mobile number"
+                placeholder="Enter 10-digit mobile number"
                 keyboardType="phone-pad"
                 value={userForm.contactNumber}
                 onChangeText={(v) => setUserForm({ ...userForm, contactNumber: v })}

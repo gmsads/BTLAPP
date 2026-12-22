@@ -4,7 +4,7 @@ import axios from './api';
 // Get address from GPS coordinates
 export const getAddressFromCoordinates = async (lat, lng) => {
   try {
-    if (!lat || !lng) return 'Location Captured';
+    if (lat == null || lng == null || !Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) return 'Coordinates unavailable';
     
     const response = await axios.get('/geocode/reverse', {
       params: { lat, lng }
@@ -28,7 +28,7 @@ export const getAddressFromCoordinates = async (lat, lng) => {
 // Get full address for watermarking and photo capture
 export const getExactAddressFromCoordinates = async (lat, lng) => {
   try {
-    if (!lat || !lng) return 'Coordinates unavailable';
+    if (lat == null || lng == null || !Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) return 'Coordinates unavailable';
     
     const response = await axios.get('/geocode/reverse', {
       params: { lat, lng }

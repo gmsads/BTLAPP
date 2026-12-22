@@ -159,7 +159,7 @@ const syncPhotoOnlyStatus = (service, index) => {
   } else {
     completed = Number(item.quantity) > 0 && images.length >= Number(item.quantity);
   }
-  item.status = completed ? 'completed' : images.length ? 'in-progress' : 'pending';
+  item.status = completed ? 'completed' : (images.length || item.status === 'in-progress') ? 'in-progress' : 'pending';
   service.status = items.every(s => s.status === 'completed') ? 'completed' : items.some(s => s.status !== 'pending') ? 'active' : 'pending';
   if (service.status === 'completed') service.completionDate = service.completionDate || new Date();
   else service.completionDate = undefined;

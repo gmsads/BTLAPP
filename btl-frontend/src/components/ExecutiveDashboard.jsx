@@ -198,7 +198,7 @@ const WorkerDashboard = ({ user, onLogout }) => {
         return 'completed';
       }
     }
-    return service.status || 'pending';
+    return service.status === 'in-progress' ? 'active' : (service.status || 'pending');
   };
 
   // Calculate statistics based on expanded requirement items

@@ -250,7 +250,7 @@ router.get('/live', managerAuth, async (req, res) => {
     const users = await User.find(trackingUserScope(req.user)).select('username contactNumber email role lastKnownLocation locationPermissionGranted updatedAt createdAt').lean();
     const [activeServices, workerProfiles, recentLogs] = await Promise.all([
       Service.find({
-        status: { $in: ['pending', 'active'] },
+        status: 'active',
         ...(req.user.role === 'owner' ? { createdBy: req.user._id } : {})
       }).select('businessName serviceType services assignedTo primaryLocation startDate deliveryDate').lean(),
       Worker.find({ contactNumber: { $in: users.map(u => u.contactNumber).filter(Boolean) } }).select('workerName contactNumber serviceType vehicleDetails').lean(),
@@ -316,7 +316,7 @@ router.get('/live', managerAuth, async (req, res) => {
       // Check what vans, autos, or services this worker is running
       const assigned = [];
       activeServices.forEach(srv => {
-        if (srv.assignedTo && srv.assignedTo.toString() === user._id.toString()) {
+        if ((!srv.services || !srv.services.length) && srv.assignedTo && srv.assignedTo.toString() === user._id.toString()) {
           assigned.push({
             businessName: srv.businessName,
             serviceType: srv.serviceType,
@@ -325,7 +325,8 @@ router.get('/live', managerAuth, async (req, res) => {
         }
         if (srv.services && Array.isArray(srv.services)) {
           srv.services.forEach(item => {
-            if (item.assignedTo && item.assignedTo.toString() === user._id.toString()) {
+            const assignedId = item.assignedTo || (!srv.services.some(i => i.assignedTo) ? srv.assignedTo : null);
+            if (item.status === 'in-progress' && assignedId && assignedId.toString() === user._id.toString()) {
               assigned.push({
                 businessName: srv.businessName,
                 serviceType: item.serviceType || srv.serviceType,

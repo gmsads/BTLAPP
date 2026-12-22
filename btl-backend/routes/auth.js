@@ -56,12 +56,12 @@ router.post('/register', async (req, res) => {
     }
 
     // Validate mobile number format
-    const cleanContactNumber = contactNumber.toString().trim().replace(/[\s-]/g, '');
-    const mobileRegex = /^[0-9]{10,15}$/;
+    const cleanContactNumber = typeof contactNumber === 'string' ? contactNumber.trim() : '';
+    const mobileRegex = /^[0-9]{10}$/;
     if (!mobileRegex.test(cleanContactNumber)) {
       return res.status(400).json({ 
         success: false, 
-        message: 'Please enter a valid mobile number (10-15 digits)' 
+        message: 'Please enter a valid mobile number (exactly 10 digits)' 
       });
     }
 
@@ -229,16 +229,17 @@ router.post('/login', async (req, res) => {
     }
 
     // Validate mobile number format
-    const mobileRegex = /^[0-9]{10,15}$/;
-    if (!mobileRegex.test(contactNumber)) {
+    const mobileRegex = /^[0-9]{10}$/;
+    if (typeof contactNumber !== 'string' || !mobileRegex.test(contactNumber.trim())) {
       return res.status(400).json({ 
         success: false, 
-        message: 'Please enter a valid mobile number' 
+        message: 'Please enter exactly 10 digits' 
       });
     }
 
-    // Find user by contactNumber
-    const user = await User.findOne({ contactNumber });
+    // Refuse ambiguous legacy identities; do not silently choose the first duplicate.
+    const matches = await User.find({ contactNumber: contactNumber.trim() }).limit(2);
+    const user = matches.length === 1 ? matches[0] : null;
     
     if (!user) {
       return res.status(400).json({ 

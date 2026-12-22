@@ -175,7 +175,7 @@ const HomePage = ({ onLogin }) => {
     setLoading(true);
     setMessage('');
 
-    const mobileRegex = /^[0-9]{10,15}$/;
+    const mobileRegex = /^[0-9]{10}$/;
     if (!mobileRegex.test(loginFormData.contactNumber)) {
       setMessage('Please enter a valid mobile number (10 digits)');
       setLoading(false);
@@ -218,7 +218,7 @@ const HomePage = ({ onLogin }) => {
       return;
     }
 
-    const mobileRegex = /^[0-9]{10,15}$/;
+    const mobileRegex = /^[0-9]{10}$/;
     if (!mobileRegex.test(registerFormData.contactNumber)) {
       setMessage('Please enter a valid mobile number (10 digits)');
       setLoading(false);
@@ -893,7 +893,7 @@ const HomePage = ({ onLogin }) => {
                 value={loginFormData.contactNumber}
                 onChange={handleLoginChange}
                 required
-                pattern="[0-9]{10,15}"
+                pattern="[0-9]{10}"
                 style={inputStyle}
               />
               
@@ -969,11 +969,11 @@ const HomePage = ({ onLogin }) => {
               <input
                 type="tel"
                 name="contactNumber"
-                placeholder="Mobile Number (10-15 digits)"
+                placeholder="Mobile Number (10 digits)"
                 value={registerFormData.contactNumber}
                 onChange={handleRegisterChange}
                 required
-                pattern="[0-9]{10,15}"
+                pattern="[0-9]{10}"
                 style={inputStyle}
               />
               

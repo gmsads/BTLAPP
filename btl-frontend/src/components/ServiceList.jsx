@@ -1,7 +1,10 @@
 // ServiceList Component
-import React from 'react';
+import React, { useState } from 'react';
+import axios from '../utils/api';
 
 const ServiceList = ({ services, loading, onServiceSelect, onRefresh, showAssignedOnly }) => {
+  const [startingId, setStartingId] = useState(null);
+  const [startError, setStartError] = useState('');
   // Blue/Yellow/White color palette
   const colors = {
     primary: '#0151ba',
@@ -209,7 +212,7 @@ const ServiceList = ({ services, loading, onServiceSelect, onRefresh, showAssign
     if (progressObj.percentage >= 100) {
       return 'completed';
     }
-    return service.status || 'pending';
+    return service.status === 'in-progress' ? 'active' : (service.status || 'pending');
   };
 
 
@@ -245,9 +248,30 @@ const ServiceList = ({ services, loading, onServiceSelect, onRefresh, showAssign
     return `${days} day${days !== 1 ? 's' : ''}`;
   };
 
-  const handleStartClick = (e, service) => {
-    e.stopPropagation(); // Prevent card click
-    onServiceSelect(service);
+  const handleStartClick = async (e, service) => {
+    e.stopPropagation();
+    if (!showAssignedOnly || getServiceStatus(service) !== 'pending') {
+      onServiceSelect(service);
+      return;
+    }
+    if (startingId) return;
+    setStartingId(service._id);
+    setStartError('');
+    try {
+      const parentId = service._originalId || service._id;
+      const payload = { status: 'active' };
+      if (service.isMultiService) payload.serviceIndex = service.serviceIndex;
+      const response = await axios.patch('/services/' + parentId + '/status', payload);
+      const updated = response.data?.service;
+      const status = service.isMultiService ? updated?.services?.[service.serviceIndex]?.status : updated?.status;
+      if (!response.data?.success || !['active', 'in-progress'].includes(status)) throw new Error('Start was not confirmed');
+      onRefresh?.();
+      onServiceSelect({ ...service, status });
+    } catch (error) {
+      setStartError(error.response?.data?.message || error.message || 'Unable to start this work');
+    } finally {
+      setStartingId(null);
+    }
   };
 
   const handleCardClick = (service) => {
@@ -319,6 +343,7 @@ const ServiceList = ({ services, loading, onServiceSelect, onRefresh, showAssign
         </button>
       </div>
 
+      {startError && <p role="alert" style={{ color: colors.danger }}>{startError}</p>}
       {services.map((service) => {
         const progress = getImageProgress(service);
         const progressColor = getProgressColor(service);
@@ -451,6 +476,7 @@ const ServiceList = ({ services, loading, onServiceSelect, onRefresh, showAssign
                   
                   <button
                     onClick={(e) => handleStartClick(e, service)}
+                    disabled={Boolean(startingId)}
                     style={{
                       ...startButtonStyle,
                       background: isCompleted ? colors.info : colors.success
@@ -464,7 +490,7 @@ const ServiceList = ({ services, loading, onServiceSelect, onRefresh, showAssign
                       e.currentTarget.style.boxShadow = 'none';
                     }}
                   >
-                    ▶️ {isCompleted ? 'View' : 'Start'}
+                    ▶️ {startingId === service._id ? 'Starting…' : (isCompleted || serviceStatus === 'active') ? 'View' : 'Start'}
                   </button>
                 </div>
 
